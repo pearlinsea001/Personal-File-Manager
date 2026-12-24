@@ -1,0 +1,22 @@
+workflows:
+  android-apk:
+    name: Android APK
+    max_build_duration: 60
+    environment:
+      flutter: stable
+    scripts:
+      - name: Create Android folder
+        script: |
+          flutter create --platforms=android --org com.personal --project-name personal_file_manager .
+          rm -f test/widget_test.dart
+          cp native/MainActivity.kt android/app/src/main/kotlin/com/personal/personal_file_manager/MainActivity.kt
+          perl -pi -e 's|<application|<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>\n<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>\n<application android:requestLegacyExternalStorage="true"|' android/app/src/main/AndroidManifest.xml
+      - name: Build
+        script: |
+          flutter pub get
+          flutter test
+          flutter build apk --release
+          flutter build appbundle --release
+    artifacts:
+      - build/app/outputs/flutter-apk/*.apk
+      - build/app/outputs/bundle/release/*.aab

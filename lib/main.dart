@@ -1,0 +1,516 @@
+import 'dart:io';
+import 'package:archive/archive_io.dart';
+import 'package:flutter/material.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'db.dart';
+import 'screens.dart';
+import 'types.dart';
+
+const root = '/storage/emulated/0';
+late SharedPreferences prefs;
+final dark = ValueNotifier(false);
+final color = ValueNotifier(0);
+final progress = ValueNotifier(0);
+const colors = {'Teal': Colors.teal, 'Blue': Colors.blue, 'Purple': Colors.deepPurple, 'Orange': Colors.orange};
+
+String nameOf(String p) => p.substring(p.lastIndexOf('/') + 1);
+bool exists(String p) => FileSystemEntity.typeSync(p) != FileSystemEntityType.notFound;
+
+/// Never overwrite: adds (1), (2)... to a taken name.
+String unique(String p) {
+  if (!exists(p)) return p;
+  final dot = p.lastIndexOf('.');
+  final cut = dot > p.lastIndexOf('/') + 1 && !FileSystemEntity.isDirectorySync(p);
+  final a = cut ? p.substring(0, dot) : p, b = cut ? p.substring(dot) : '';
+  var i = 1;
+  while (exists('$a ($i)$b')) {
+    i++;
+  }
+  return '$a ($i)$b';
+}
+
+String sizeText(int n) {
+  if (n < 1024) return '$n B';
+  if (n < 1048576) return '${(n / 1024).toStringAsFixed(1)} KB';
+  if (n < 1073741824) return '${(n / 1048576).toStringAsFixed(1)} MB';
+  return '${(n / 1073741824).toStringAsFixed(2)} GB';
+}
+
+/// Recursive listing that skips folders Android blocks.
+Stream<FileSystemEntity> walk(String dir) async* {
+  List<FileSystemEntity> items;
+  try {
+    items = await Directory(dir).list(followLinks: false).toList();
+  } catch (_) {
+    return;
+  }
+  for (final e in items) {
+    yield e;
+    if (e is Directory) yield* walk(e.path);
+  }
+}
+
+Future<void> copyTo(String from, String to, bool Function() stop) async {
+  if (stop()) throw 'Cancelled';
+  if (FileSystemEntity.isDirectorySync(from)) {
+    await Directory(to).create();
+    await for (final e in Directory(from).list(followLinks: false)) {
+      await copyTo(e.path, '$to/${nameOf(e.path)}', stop);
+    }
+  } else {
+    await File(from).copy(to);
+    progress.value++;
+  }
+}
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  prefs = await SharedPreferences.getInstance();
+  dark.value = prefs.getBool('dark') ?? false;
+  color.value = prefs.getInt('color') ?? 0;
+  await Store.init();
+  runApp(ListenableBuilder(
+    listenable: Listenable.merge([dark, color]),
+    builder: (_, __) => MaterialApp(
+      title: 'My Files',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(colorSchemeSeed: colors.values.elementAt(color.value), brightness: dark.value ? Brightness.dark : Brightness.light),
+      home: const Home(),
+    ),
+  ));
+}
+
+class Home extends StatefulWidget {
+  const Home({super.key});
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> {
+  int tab = 0;
+  String dir = root;
+  String? query, busy;
+  bool stop = false, cut = false, allowed = false;
+  List<String> items = [], clip = [];
+  final selected = <String>{};
+
+  List<String> saved(String k) => Store.list(k);
+  String filter = 'All';
+  bool get grid => prefs.getBool('grid') ?? false;
+  bool get hidden => prefs.getBool('hidden') ?? false;
+  String get sort => prefs.getString('sort') ?? 'Name';
+
+  @override
+  void initState() {
+    super.initState();
+    ask();
+  }
+
+  Future<void> ask() async {
+    allowed = await Permission.manageExternalStorage.request().isGranted ||
+        await Permission.storage.request().isGranted;
+    await load();
+  }
+
+  void say(Object m) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$m')));
+  }
+
+  Future<void> load() async {
+    var found = <String>[];
+    try {
+      if (tab == 1) {
+        found = saved('recent').where(exists).toList();
+      } else if (tab == 2) {
+        found = saved('fav').where(exists).toList();
+      } else {
+        final q = query?.toLowerCase();
+        final src = q == null ? Directory(dir).list() : walk(dir);
+        await for (final e in src) {
+          final n = nameOf(e.path);
+          if ((hidden || !n.startsWith('.')) && (q == null || n.toLowerCase().contains(q)) &&
+              (filter == 'All' || (q == null && e is Directory) || (e is File && typeOf(n) == filter))) found.add(e.path);
+        }
+        final stats = {for (final p in found) p: FileStat.statSync(p)};
+        found.sort((a, b) {
+          final x = stats[a]!, y = stats[b]!;
+          final ad = x.type == FileSystemEntityType.directory;
+          if (ad != (y.type == FileSystemEntityType.directory)) return ad ? -1 : 1;
+          if (sort == 'Size') return y.size.compareTo(x.size);
+          if (sort == 'Date') return y.modified.compareTo(x.modified);
+          return nameOf(a).toLowerCase().compareTo(nameOf(b).toLowerCase());
+        });
+      }
+    } catch (e) {
+      say('Cannot open this folder: $e');
+    }
+    if (mounted) setState(() => items = found);
+  }
+
+  /// Runs a file task with a progress bar, then refreshes.
+  Future<void> run(String label, Future<void> Function() task) async {
+    setState(() {
+      busy = label;
+      progress.value = 0;
+      stop = false;
+    });
+    try {
+      await task();
+    } catch (e) {
+      say(e);
+    }
+    selected.clear();
+    busy = null;
+    await load();
+  }
+
+  Future<String?> input(String title, [String text = '']) {
+    final c = TextEditingController(text: text);
+    return showDialog<String>(
+      context: context,
+      builder: (x) => AlertDialog(
+        title: Text(title),
+        content: TextField(controller: c, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(x), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(x, c.text.trim()), child: const Text('OK')),
+        ],
+      ),
+    );
+  }
+
+  bool valid(String? n) => n != null && n.isNotEmpty && !n.contains('/') && n != '.' && n != '..';
+
+  Future<void> paste() => run(cut ? 'Moving' : 'Copying', () async {
+        for (final from in clip) {
+          if ('$dir/'.startsWith('$from/')) throw 'A folder cannot go inside itself';
+          if (cut && from == '$dir/${nameOf(from)}') continue;
+          final to = unique('$dir/${nameOf(from)}');
+          if (cut) {
+            try {
+              await FileSystemEntity.isDirectory(from) ? await Directory(from).rename(to) : await File(from).rename(to);
+              continue;
+            } on FileSystemException {
+              // Different storage: copy, then delete the original.
+            }
+          }
+          await copyTo(from, to, () => stop);
+          if (cut) {
+            FileSystemEntity.isDirectorySync(from) ? await Directory(from).delete(recursive: true) : await File(from).delete();
+          }
+        }
+        if (cut) clip = [];
+      });
+
+  Future<void> action(String a) async {
+    final paths = selected.toList();
+    if (a == 'Copy' || a == 'Move') {
+      setState(() {
+        clip = paths;
+        cut = a == 'Move';
+        selected.clear();
+        tab = 0;
+        query = null;
+      });
+      await load();
+    } else if (a == 'Rename') {
+      final old = paths.first;
+      final n = await input('Rename', nameOf(old));
+      if (!valid(n)) return;
+      await run('Renaming', () async {
+        final to = '${old.substring(0, old.lastIndexOf('/'))}/$n';
+        if (exists(to)) throw 'That name is already used';
+        FileSystemEntity.isDirectorySync(old) ? await Directory(old).rename(to) : await File(old).rename(to);
+      });
+    } else if (a == 'Delete') {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (x) => AlertDialog(
+          title: Text('Delete ${paths.length} item(s) permanently?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(x, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(x, true), child: const Text('Delete')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      await run('Deleting', () async {
+        for (final p in paths) {
+          FileSystemEntity.isDirectorySync(p) ? await Directory(p).delete(recursive: true) : await File(p).delete();
+        }
+      });
+    } else if (a == 'Favorite') {
+      for (final p in paths) {
+        saved('fav').contains(p) ? await Store.remove('fav', p) : await Store.add('fav', p);
+      }
+      await run('Saving', () async {});
+    } else if (a == 'Zip') {
+      await run('Compressing', () async {
+        final zip = ZipFileEncoder()..create(unique('$dir/Archive.zip'));
+        for (final p in paths) {
+          FileSystemEntity.isDirectorySync(p) ? await zip.addDirectory(Directory(p)) : await zip.addFile(File(p));
+        }
+        await zip.close();
+      });
+    } else if (a == 'Unzip') {
+      final p = paths.first;
+      await run('Extracting', () async {
+        if (!p.toLowerCase().endsWith('.zip')) throw 'Select a .zip file';
+        await extractFileToDisk(p, unique(p.substring(0, p.length - 4)));
+      });
+    }
+  }
+
+  Future<void> open(String p) async {
+    if (FileSystemEntity.isDirectorySync(p)) {
+      setState(() {
+        dir = p;
+        tab = 0;
+        query = null;
+      });
+      return load();
+    }
+    await Store.add('recent', p);
+    if (!mounted) return;
+    final ext = p.split('.').last.toLowerCase();
+    Widget? view;
+    if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].contains(ext)) {
+      view = InteractiveViewer(child: Center(child: Image.file(File(p))));
+    }
+    if (ext == 'pdf' || (['txt', 'md', 'json', 'log', 'csv', 'xml'].contains(ext) && File(p).lengthSync() < 1048576)) {
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => ext == 'pdf' ? PdfScreen(p) : TextScreen(p)));
+      return;
+    }
+    if (view != null) {
+      Navigator.push(context, MaterialPageRoute(builder: (_) => Scaffold(appBar: AppBar(title: Text(nameOf(p))), body: view)));
+    } else {
+      final res = await OpenFilex.open(p);
+      if (res.type != ResultType.done) say(res.message);
+    }
+  }
+
+  Future<void> analyse() => run('Measuring', () async {
+        final sizes = <String, int>{};
+        await for (final e in walk(dir)) {
+          if (stop) throw 'Cancelled';
+          if (e is File) {
+            final top = e.path.substring(dir.length + 1).split('/').first;
+            try {
+              sizes[top] = (sizes[top] ?? 0) + await e.length();
+            } catch (_) {}
+          }
+        }
+        final list = sizes.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+        if (!mounted) return;
+        showModalBottomSheet(
+          context: context,
+          builder: (_) => ListView(children: [
+            ListTile(title: Text('Total: ${sizeText(sizes.values.fold(0, (a, b) => a + b))}')),
+            for (final e in list) ListTile(title: Text(e.key), trailing: Text(sizeText(e.value))),
+          ]),
+        );
+      });
+
+  void up() {
+    setState(() {
+      if (selected.isNotEmpty) {
+        selected.clear();
+      } else if (query != null) {
+        query = null;
+      } else if (tab != 0) {
+        tab = 0;
+      } else {
+        dir = Directory(dir).parent.path;
+      }
+    });
+    load();
+  }
+
+  Widget tile(String p) {
+    final s = FileStat.statSync(p);
+    final folder = s.type == FileSystemEntityType.directory;
+    return ListTile(
+      leading: Icon(folder ? Icons.folder : Icons.insert_drive_file),
+      title: Text(nameOf(p), maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Text(folder ? 'Folder' : sizeText(s.size)),
+      selected: selected.contains(p),
+      trailing: selected.contains(p) ? const Icon(Icons.check_circle) : null,
+      onLongPress: () => setState(() => selected.add(p)),
+      onTap: () {
+        if (selected.isEmpty) {
+          open(p);
+        } else {
+          setState(() => selected.remove(p) || selected.add(p));
+        }
+      },
+    );
+  }
+
+  Widget card(String p) => InkWell(
+        onTap: () => selected.isEmpty ? open(p) : setState(() => selected.remove(p) || selected.add(p)),
+        onLongPress: () => setState(() => selected.add(p)),
+        child: Card(
+          color: selected.contains(p) ? Theme.of(context).colorScheme.primaryContainer : null,
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(FileSystemEntity.isDirectorySync(p) ? Icons.folder : Icons.insert_drive_file, size: 48),
+            Text(nameOf(p), maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis),
+          ]),
+        ),
+      );
+
+  Widget menu() => Drawer(
+        child: ListView(children: [
+          const DrawerHeader(child: Text('My Files')),
+          for (final f in ['', 'Download', 'DCIM', 'Pictures', 'Documents', 'Music', 'Movies'])
+            if (Directory('$root/$f').existsSync())
+              ListTile(title: Text(f.isEmpty ? 'Internal storage' : f), onTap: () {
+                Navigator.pop(context);
+                open(f.isEmpty ? root : '$root/$f');
+              }),
+          ListTile(leading: const Icon(Icons.pie_chart), title: const Text('Storage'), onTap: () {
+            Navigator.pop(context);
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const StorageScreen()));
+          }),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final home = selected.isEmpty && query == null && tab == 0 && dir == root;
+    return PopScope(
+      canPop: home && busy == null,
+      onPopInvokedWithResult: (done, _) {
+        if (!done && busy == null) up();
+      },
+      child: Scaffold(
+        drawer: home && busy == null ? menu() : null,
+        appBar: AppBar(
+          leading: home ? null : BackButton(onPressed: busy == null ? up : null),
+          title: Text(selected.isNotEmpty
+              ? '${selected.length} selected'
+              : tab == 1 ? 'Recent' : tab == 2 ? 'Favorites' : tab == 3 ? 'Settings'
+              : query != null ? 'Search: $query' : dir == root ? 'My Files' : nameOf(dir)),
+          actions: busy != null ? null : [
+            if (selected.isNotEmpty)
+              PopupMenuButton<String>(
+                onSelected: action,
+                itemBuilder: (_) => [
+                  for (final a in ['Copy', 'Move', if (selected.length == 1) 'Rename', 'Delete', 'Favorite',
+                      if (tab == 0) 'Zip', if (tab == 0 && selected.length == 1) 'Unzip'])
+                    PopupMenuItem(value: a, child: Text(a)),
+                ],
+              )
+            else if (tab == 0) ...[
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.filter_list),
+                onSelected: (v) {
+                  filter = v;
+                  load();
+                },
+                itemBuilder: (_) => [
+                  for (final t in ['All', ...types.keys]) CheckedPopupMenuItem(value: t, checked: filter == t, child: Text(t)),
+                ],
+              ),
+              IconButton(icon: const Icon(Icons.search), tooltip: 'Search', onPressed: () async {
+                final q = await input('Search this folder');
+                if (q == null || q.isEmpty) return;
+                query = q;
+                await run('Searching', () async {});
+              }),
+              IconButton(icon: const Icon(Icons.create_new_folder), tooltip: 'New folder', onPressed: () async {
+                final n = await input('New folder');
+                if (!valid(n)) return;
+                await run('Creating', () async => Directory(unique('$dir/$n')).create());
+              }),
+              IconButton(icon: const Icon(Icons.pie_chart), tooltip: 'Storage use', onPressed: analyse),
+            ],
+          ],
+        ),
+        body: busy != null
+            ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: 16),
+                ValueListenableBuilder(valueListenable: progress, builder: (_, n, __) => Text(n == 0 ? busy! : '${busy!}: $n files')),
+                if (['Copying', 'Moving', 'Measuring'].contains(busy))
+                  TextButton(onPressed: () => stop = true, child: const Text('Cancel')),
+              ]))
+            : tab == 3
+                ? ListView(children: [
+                    SwitchListTile(title: const Text('Dark theme'), value: dark.value, onChanged: (v) {
+                      prefs.setBool('dark', v);
+                      dark.value = v;
+                      setState(() {});
+                    }),
+                    SwitchListTile(title: const Text('Show hidden files'), value: hidden, onChanged: (v) async {
+                      await prefs.setBool('hidden', v);
+                      setState(() {});
+                    }),
+                    SwitchListTile(title: const Text('Grid view'), value: grid, onChanged: (v) async {
+                      await prefs.setBool('grid', v);
+                      setState(() {});
+                    }),
+                    for (var i = 0; i < colors.length; i++)
+                      ListTile(
+                        leading: CircleAvatar(backgroundColor: colors.values.elementAt(i), radius: 12),
+                        title: Text(colors.keys.elementAt(i)),
+                        trailing: color.value == i ? const Icon(Icons.check) : null,
+                        onTap: () {
+                          prefs.setInt('color', i);
+                          color.value = i;
+                          setState(() {});
+                        },
+                      ),
+                    for (final s in ['Name', 'Date', 'Size'])
+                      ListTile(
+                        title: Text('Sort by ${s.toLowerCase()}'),
+                        trailing: sort == s ? const Icon(Icons.check) : null,
+                        onTap: () async {
+                          await prefs.setString('sort', s);
+                          setState(() {});
+                        },
+                      ),
+                  ])
+                : !allowed
+                    ? Center(child: FilledButton(onPressed: () async {
+                        await openAppSettings();
+                        await ask();
+                      }, child: const Text('Allow file access')))
+                    : RefreshIndicator(
+                        onRefresh: () async {
+                          await ask();
+                        },
+                        child: grid && items.isNotEmpty
+                            ? GridView.extent(maxCrossAxisExtent: 130, children: [for (final p in items) card(p)])
+                            : ListView.builder(
+                          itemCount: items.isEmpty ? 1 : items.length,
+                          itemBuilder: (_, i) => items.isEmpty ? const ListTile(title: Text('No files here')) : tile(items[i]),
+                        ),
+                      ),
+        floatingActionButton: clip.isNotEmpty && tab == 0 && busy == null && query == null
+            ? FloatingActionButton.extended(onPressed: paste, icon: const Icon(Icons.paste), label: const Text('Paste here'))
+            : null,
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: tab,
+          onDestinationSelected: (i) {
+            if (busy != null) return;
+            setState(() {
+              tab = i;
+              query = null;
+              selected.clear();
+              items = [];
+            });
+            load();
+          },
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.folder), label: 'Files'),
+            NavigationDestination(icon: Icon(Icons.history), label: 'Recent'),
+            NavigationDestination(icon: Icon(Icons.star), label: 'Favorites'),
+            NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),
+          ],
+        ),
+      ),
+    );
+  }
+}
