@@ -91,7 +91,7 @@ class Dashboard extends StatelessWidget {
           ),
         ),
       ),
-      Shortcuts(onOpen),
+      UserShortcuts(onOpen),
       const SizedBox(height: 24),
       const Text('Categories', style: head),
       GridView.count(

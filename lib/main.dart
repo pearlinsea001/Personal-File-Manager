@@ -416,7 +416,7 @@ class _HomeState extends State<Home> {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const StorageScreen()));
             }),
             const Divider(),
-            Shortcuts((p) {
+            UserShortcuts((p) {
               Navigator.pop(context);
               open(p);
             }),

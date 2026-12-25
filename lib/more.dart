@@ -48,9 +48,9 @@ class FolderTile extends StatelessWidget {
 
 final shortcutsChanged = ValueNotifier(0);
 
-class Shortcuts extends StatelessWidget {
+class UserShortcuts extends StatelessWidget {
   final void Function(String) onOpen;
-  const Shortcuts(this.onOpen, {super.key});
+  const UserShortcuts(this.onOpen, {super.key});
 
   Future<void> save(List<String> l) async {
     await prefs.setStringList('shortcuts', l);
