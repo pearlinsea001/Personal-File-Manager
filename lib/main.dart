@@ -5,15 +5,13 @@ import 'package:open_filex/open_filex.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'db.dart';
+import 'look.dart';
 import 'screens.dart';
 import 'types.dart';
 
 const root = '/storage/emulated/0';
 late SharedPreferences prefs;
-final dark = ValueNotifier(false);
-final color = ValueNotifier(0);
 final progress = ValueNotifier(0);
-const colors = {'Teal': Colors.teal, 'Blue': Colors.blue, 'Purple': Colors.deepPurple, 'Orange': Colors.orange};
 
 String nameOf(String p) => p.substring(p.lastIndexOf('/') + 1);
 bool exists(String p) => FileSystemEntity.typeSync(p) != FileSystemEntityType.notFound;
@@ -68,15 +66,15 @@ Future<void> copyTo(String from, String to, bool Function() stop) async {
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   prefs = await SharedPreferences.getInstance();
-  dark.value = prefs.getBool('dark') ?? false;
-  color.value = prefs.getInt('color') ?? 0;
   await Store.init();
-  runApp(ListenableBuilder(
-    listenable: Listenable.merge([dark, color]),
-    builder: (_, __) => MaterialApp(
+  runApp(ValueListenableBuilder(
+    valueListenable: look,
+    builder: (_, __, ___) => MaterialApp(
       title: 'My Files',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: colors.values.elementAt(color.value), brightness: dark.value ? Brightness.dark : Brightness.light),
+      theme: themeFor(Brightness.light),
+      darkTheme: themeFor(Brightness.dark),
+      themeMode: mode == 0 ? ThemeMode.system : mode == 1 ? ThemeMode.light : ThemeMode.dark,
       home: const Home(),
     ),
   ));
@@ -91,6 +89,7 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> {
   int tab = 0;
   String dir = root;
+  bool dash = true;
   String? query, busy;
   bool stop = false, cut = false, allowed = false;
   List<String> items = [], clip = [];
@@ -212,6 +211,7 @@ class _HomeState extends State<Home> {
         cut = a == 'Move';
         selected.clear();
         tab = 0;
+        dash = false;
         query = null;
       });
       await load();
@@ -267,6 +267,7 @@ class _HomeState extends State<Home> {
     if (FileSystemEntity.isDirectorySync(p)) {
       setState(() {
         dir = p;
+        dash = false;
         tab = 0;
         query = null;
       });
@@ -318,9 +319,13 @@ class _HomeState extends State<Home> {
       if (selected.isNotEmpty) {
         selected.clear();
       } else if (query != null) {
+        if (query!.isEmpty) dash = true;
         query = null;
+        filter = 'All';
       } else if (tab != 0) {
         tab = 0;
+      } else if (dir == root) {
+        dash = true;
       } else {
         dir = Directory(dir).parent.path;
       }
@@ -332,7 +337,7 @@ class _HomeState extends State<Home> {
     final s = FileStat.statSync(p);
     final folder = s.type == FileSystemEntityType.directory;
     return ListTile(
-      leading: Icon(folder ? Icons.folder : Icons.insert_drive_file),
+      leading: fileIcon(p, iconSize),
       title: Text(nameOf(p), maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: Text(folder ? 'Folder' : sizeText(s.size)),
       selected: selected.contains(p),
@@ -354,7 +359,8 @@ class _HomeState extends State<Home> {
         child: Card(
           color: selected.contains(p) ? Theme.of(context).colorScheme.primaryContainer : null,
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Icon(FileSystemEntity.isDirectorySync(p) ? Icons.folder : Icons.insert_drive_file, size: 48),
+            fileIcon(p, iconSize + 16),
+            const SizedBox(height: 6),
             Text(nameOf(p), maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis),
           ]),
         ),
@@ -378,7 +384,7 @@ class _HomeState extends State<Home> {
 
   @override
   Widget build(BuildContext context) {
-    final home = selected.isEmpty && query == null && tab == 0 && dir == root;
+    final home = selected.isEmpty && query == null && tab == 0 && dash;
     return PopScope(
       canPop: home && busy == null,
       onPopInvokedWithResult: (done, _) {
@@ -391,7 +397,7 @@ class _HomeState extends State<Home> {
           title: Text(selected.isNotEmpty
               ? '${selected.length} selected'
               : tab == 1 ? 'Recent' : tab == 2 ? 'Favorites' : tab == 3 ? 'Settings'
-              : query != null ? 'Search: $query' : dir == root ? 'My Files' : nameOf(dir)),
+              : query != null ? (query!.isEmpty ? filter : 'Search: $query') : dash ? 'My Files' : dir == root ? 'Internal storage' : nameOf(dir)),
           actions: busy != null ? null : [
             if (selected.isNotEmpty)
               PopupMenuButton<String>(
@@ -402,7 +408,7 @@ class _HomeState extends State<Home> {
                     PopupMenuItem(value: a, child: Text(a)),
                 ],
               )
-            else if (tab == 0) ...[
+            else if (tab == 0 && !dash) ...[
               PopupMenuButton<String>(
                 icon: const Icon(Icons.filter_list),
                 onSelected: (v) {
@@ -438,11 +444,7 @@ class _HomeState extends State<Home> {
               ]))
             : tab == 3
                 ? ListView(children: [
-                    SwitchListTile(title: const Text('Dark theme'), value: dark.value, onChanged: (v) {
-                      prefs.setBool('dark', v);
-                      dark.value = v;
-                      setState(() {});
-                    }),
+                    const Appearance(),
                     SwitchListTile(title: const Text('Show hidden files'), value: hidden, onChanged: (v) async {
                       await prefs.setBool('hidden', v);
                       setState(() {});
@@ -451,17 +453,6 @@ class _HomeState extends State<Home> {
                       await prefs.setBool('grid', v);
                       setState(() {});
                     }),
-                    for (var i = 0; i < colors.length; i++)
-                      ListTile(
-                        leading: CircleAvatar(backgroundColor: colors.values.elementAt(i), radius: 12),
-                        title: Text(colors.keys.elementAt(i)),
-                        trailing: color.value == i ? const Icon(Icons.check) : null,
-                        onTap: () {
-                          prefs.setInt('color', i);
-                          color.value = i;
-                          setState(() {});
-                        },
-                      ),
                     for (final s in ['Name', 'Date', 'Size'])
                       ListTile(
                         title: Text('Sort by ${s.toLowerCase()}'),
@@ -477,7 +468,19 @@ class _HomeState extends State<Home> {
                         await openAppSettings();
                         await ask();
                       }, child: const Text('Allow file access')))
-                    : RefreshIndicator(
+                    : tab == 0 && dash && selected.isEmpty
+                        ? Dashboard(
+                            onBrowse: () => open(root),
+                            onCategory: (k) {
+                              dir = root;
+                              dash = false;
+                              filter = k;
+                              query = '';
+                              run('Finding $k', () async {});
+                            },
+                            recent: [for (final p in saved('recent').where(exists).take(5)) tile(p)],
+                          )
+                        : RefreshIndicator(
                         onRefresh: () async {
                           await ask();
                         },
@@ -488,7 +491,7 @@ class _HomeState extends State<Home> {
                           itemBuilder: (_, i) => items.isEmpty ? const ListTile(title: Text('No files here')) : tile(items[i]),
                         ),
                       ),
-        floatingActionButton: clip.isNotEmpty && tab == 0 && busy == null && query == null
+        floatingActionButton: clip.isNotEmpty && tab == 0 && !dash && busy == null && query == null
             ? FloatingActionButton.extended(onPressed: paste, icon: const Icon(Icons.paste), label: const Text('Paste here'))
             : null,
         bottomNavigationBar: NavigationBar(
@@ -497,6 +500,8 @@ class _HomeState extends State<Home> {
             if (busy != null) return;
             setState(() {
               tab = i;
+              dash = true;
+              filter = 'All';
               query = null;
               selected.clear();
               items = [];
@@ -504,7 +509,7 @@ class _HomeState extends State<Home> {
             load();
           },
           destinations: const [
-            NavigationDestination(icon: Icon(Icons.folder), label: 'Files'),
+            NavigationDestination(icon: Icon(Icons.home_rounded), label: 'Home'),
             NavigationDestination(icon: Icon(Icons.history), label: 'Recent'),
             NavigationDestination(icon: Icon(Icons.star), label: 'Favorites'),
             NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),

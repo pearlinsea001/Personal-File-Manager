@@ -1,0 +1,155 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'main.dart';
+import 'screens.dart';
+import 'types.dart';
+
+final look = ValueNotifier(0);
+const accents = [Color(0xFF5B5BD6), Color(0xFF0A84FF), Color(0xFF00A88F), Color(0xFFE5484D), Color(0xFFF76B15), Color(0xFFD6409F)];
+const kinds = {
+  'Images': (Icons.image_rounded, Color(0xFF8E4EC6)),
+  'Videos': (Icons.play_circle_rounded, Color(0xFFE5484D)),
+  'Audio': (Icons.music_note_rounded, Color(0xFFF76B15)),
+  'Documents': (Icons.description_rounded, Color(0xFF0A84FF)),
+  'Archives': (Icons.folder_zip_rounded, Color(0xFFAD7F00)),
+  'Apps': (Icons.android_rounded, Color(0xFF30A46C)),
+};
+
+int get mode => prefs.getInt('mode') ?? 0;
+double get radius => prefs.getDouble('radius') ?? 20;
+double get iconSize => prefs.getDouble('icon') ?? 48;
+
+ThemeData themeFor(Brightness b) {
+  var c = ColorScheme.fromSeed(seedColor: accents[prefs.getInt('color') ?? 0], brightness: b);
+  if (mode == 3 && b == Brightness.dark) c = c.copyWith(surface: Colors.black);
+  final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
+  return ThemeData(
+    colorScheme: c,
+    scaffoldBackgroundColor: c.surface,
+    appBarTheme: AppBarTheme(backgroundColor: c.surface, scrolledUnderElevation: 0,
+        titleTextStyle: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: c.onSurface)),
+    cardTheme: CardThemeData(elevation: 0, color: c.surfaceContainerHigh, shape: shape),
+    listTileTheme: ListTileThemeData(shape: shape, selectedTileColor: c.primaryContainer),
+    navigationBarTheme: NavigationBarThemeData(height: 68, backgroundColor: c.surfaceContainer),
+  );
+}
+
+Widget fileIcon(String p, double size) {
+  final folder = FileSystemEntity.isDirectorySync(p);
+  final t = typeOf(p);
+  final (icon, col) = folder
+      ? (Icons.folder_rounded, accents[prefs.getInt('color') ?? 0])
+      : kinds[t] ?? (Icons.insert_drive_file_rounded, Colors.blueGrey);
+  final box = Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(color: col.withAlpha(36), borderRadius: BorderRadius.circular(radius * .6)),
+    child: Icon(icon, color: col, size: size * .6),
+  );
+  if (folder || t != 'Images') return box;
+  return ClipRRect(
+    borderRadius: BorderRadius.circular(radius * .6),
+    child: Image.file(File(p), width: size, height: size, fit: BoxFit.cover, cacheWidth: 250, errorBuilder: (_, __, ___) => box),
+  );
+}
+
+class Dashboard extends StatelessWidget {
+  final void Function(String) onCategory;
+  final VoidCallback onBrowse;
+  final List<Widget> recent;
+  const Dashboard({super.key, required this.onCategory, required this.onBrowse, required this.recent});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    const head = TextStyle(fontSize: 18, fontWeight: FontWeight.w700);
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      InkWell(
+        onTap: onBrowse,
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(radius),
+            gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [c.primary, c.tertiary]),
+          ),
+          child: FutureBuilder<List<int>?>(
+            future: native.invokeListMethod<int>('space', {'path': root}),
+            builder: (_, s) {
+              final d = s.data;
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Internal storage', style: TextStyle(color: c.onPrimary, fontSize: 20, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text(d == null ? 'Tap to browse' : '${sizeText(d[1])} free of ${sizeText(d[0])}', style: TextStyle(color: c.onPrimary)),
+                const SizedBox(height: 16),
+                LinearProgressIndicator(value: d == null ? 0 : 1 - d[1] / d[0], minHeight: 10,
+                    borderRadius: BorderRadius.circular(8), color: c.onPrimary, backgroundColor: c.onPrimary.withAlpha(60)),
+              ]);
+            },
+          ),
+        ),
+      ),
+      const SizedBox(height: 24),
+      const Text('Categories', style: head),
+      GridView.count(
+        crossAxisCount: 3,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        children: [
+          for (final k in kinds.entries)
+            Card(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(radius),
+                onTap: () => onCategory(k.key),
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Icon(k.value.$1, color: k.value.$2, size: 34),
+                  const SizedBox(height: 6),
+                  Text(k.key, maxLines: 1),
+                ]),
+              ),
+            ),
+        ],
+      ),
+      if (recent.isNotEmpty) ...[const SizedBox(height: 16), const Text('Recent', style: head), ...recent],
+    ]);
+  }
+}
+
+class Appearance extends StatelessWidget {
+  const Appearance({super.key});
+
+  Future<void> set(Future<bool> save) async {
+    await save;
+    look.value++;
+  }
+
+  @override
+  Widget build(BuildContext context) => Card(
+        margin: const EdgeInsets.all(12),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Theme'),
+            Wrap(spacing: 8, children: [
+              for (final (i, n) in ['System', 'Light', 'Dark', 'Black'].indexed)
+                ChoiceChip(label: Text(n), selected: mode == i, onSelected: (_) => set(prefs.setInt('mode', i))),
+            ]),
+            const SizedBox(height: 16),
+            const Text('Accent color'),
+            Wrap(children: [
+              for (var i = 0; i < accents.length; i++)
+                IconButton(
+                  iconSize: 36,
+                  color: accents[i],
+                  icon: Icon((prefs.getInt('color') ?? 0) == i ? Icons.check_circle : Icons.circle),
+                  onPressed: () => set(prefs.setInt('color', i)),
+                ),
+            ]),
+            const Text('Corner roundness'),
+            Slider(value: radius, max: 32, onChanged: (v) => set(prefs.setDouble('radius', v))),
+            const Text('Icon size'),
+            Slider(value: iconSize, min: 36, max: 64, onChanged: (v) => set(prefs.setDouble('icon', v))),
+          ]),
+        ),
+      );
+}
