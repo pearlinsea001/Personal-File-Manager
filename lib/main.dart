@@ -6,6 +6,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'db.dart';
 import 'look.dart';
+import 'more.dart';
 import 'screens.dart';
 import 'types.dart';
 
@@ -70,7 +71,8 @@ void main() async {
   runApp(ValueListenableBuilder(
     valueListenable: look,
     builder: (_, __, ___) => MaterialApp(
-      title: 'My Files',
+      title: 'Folderly',
+      themeAnimationDuration: Duration.zero,
       debugShowCheckedModeBanner: false,
       theme: themeFor(Brightness.light),
       darkTheme: themeFor(Brightness.dark),
@@ -90,6 +92,9 @@ class _HomeState extends State<Home> {
   int tab = 0;
   String dir = root;
   bool dash = true;
+  String? cat, album, recentType;
+  int days = 7;
+  Map<String, List<String>> albums = {};
   String? query, busy;
   bool stop = false, cut = false, allowed = false;
   List<String> items = [], clip = [];
@@ -121,9 +126,22 @@ class _HomeState extends State<Home> {
     var found = <String>[];
     try {
       if (tab == 1) {
-        found = saved('recent').where(exists).toList();
+        found = await recentlyAdded(days);
       } else if (tab == 2) {
         found = saved('fav').where(exists).toList();
+      } else if (tab == 0 && cat != null) {
+        final groups = <String, List<String>>{};
+        await for (final e in walk(root)) {
+          if (e is File && typeOf(e.path) == cat && (hidden || !e.path.contains('/.'))) {
+            (groups[e.parent.path] ??= []).add(e.path);
+          }
+        }
+        for (final l in groups.values) {
+          final t = {for (final p in l) p: FileStat.statSync(p).modified};
+          l.sort((a, b) => t[b]!.compareTo(t[a]!));
+        }
+        albums = groups;
+        found = groups[album] ?? [];
       } else {
         final q = query?.toLowerCase();
         final src = q == null ? Directory(dir).list() : walk(dir);
@@ -212,6 +230,7 @@ class _HomeState extends State<Home> {
         selected.clear();
         tab = 0;
         dash = false;
+        cat = album = null;
         query = null;
       });
       await load();
@@ -267,13 +286,13 @@ class _HomeState extends State<Home> {
     if (FileSystemEntity.isDirectorySync(p)) {
       setState(() {
         dir = p;
+        cat = album = null;
         dash = false;
         tab = 0;
         query = null;
       });
       return load();
     }
-    await Store.add('recent', p);
     if (!mounted) return;
     final ext = p.split('.').last.toLowerCase();
     Widget? view;
@@ -318,6 +337,12 @@ class _HomeState extends State<Home> {
     setState(() {
       if (selected.isNotEmpty) {
         selected.clear();
+      } else if (album != null) {
+        album = null;
+        dir = root;
+      } else if (cat != null) {
+        cat = null;
+        dash = true;
       } else if (query != null) {
         if (query!.isEmpty) dash = true;
         query = null;
@@ -367,20 +392,75 @@ class _HomeState extends State<Home> {
       );
 
   Widget menu() => Drawer(
-        child: ListView(children: [
-          const DrawerHeader(child: Text('My Files')),
-          for (final f in ['', 'Download', 'DCIM', 'Pictures', 'Documents', 'Music', 'Movies'])
-            if (Directory('$root/$f').existsSync())
-              ListTile(title: Text(f.isEmpty ? 'Internal storage' : f), onTap: () {
-                Navigator.pop(context);
-                open(f.isEmpty ? root : '$root/$f');
-              }),
-          ListTile(leading: const Icon(Icons.pie_chart), title: const Text('Storage'), onTap: () {
-            Navigator.pop(context);
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const StorageScreen()));
-          }),
-        ]),
+        child: SafeArea(
+          child: ListView(padding: const EdgeInsets.all(12), children: [
+            Row(children: [
+              ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.asset('assets/icon.png', width: 48, height: 48)),
+              const SizedBox(width: 12),
+              const Text('Folderly', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+            ]),
+            const SizedBox(height: 16),
+            for (final (icon, label, path) in [
+              (Icons.phone_android, 'Internal storage', root),
+              (Icons.download_rounded, 'Downloads', '$root/Download'),
+              (Icons.photo_camera_rounded, 'Camera', '$root/DCIM'),
+              (Icons.description_rounded, 'Documents', '$root/Documents'),
+            ])
+              if (Directory(path).existsSync())
+                ListTile(leading: Icon(icon), title: Text(label), onTap: () {
+                  Navigator.pop(context);
+                  open(path);
+                }),
+            ListTile(leading: const Icon(Icons.pie_chart_rounded), title: const Text('Storage analysis'), onTap: () {
+              Navigator.pop(context);
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const StorageScreen()));
+            }),
+            const Divider(),
+            Shortcuts((p) {
+              Navigator.pop(context);
+              open(p);
+            }),
+          ]),
+        ),
       );
+
+  Widget folders(List<Widget> children) => GridView.extent(
+      maxCrossAxisExtent: 130, childAspectRatio: .85, shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(), children: children);
+
+  Widget recentView() {
+    final groups = <String, List<String>>{};
+    for (final p in items) {
+      (groups[typeOf(p)] ??= []).add(p);
+    }
+    final list = recentType == null ? items : groups[recentType] ?? [];
+    return CustomScrollView(slivers: [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(children: [
+            Wrap(spacing: 8, children: [
+              for (final d in [1, 3, 7, 30])
+                ChoiceChip(label: Text(d == 1 ? '1 day' : '$d days'), selected: days == d, onSelected: (_) {
+                  setState(() {
+                    days = d;
+                    recentType = null;
+                    selected.clear();
+                  });
+                  load();
+                }),
+            ]),
+            folders([
+              for (final t in [...types.keys, 'Other'])
+                FolderTile(t, groups[t]?.first ?? root, groups[t]?.length ?? 0, () => setState(() => recentType = recentType == t ? null : t), active: recentType == t),
+            ]),
+            if (list.isEmpty) const ListTile(title: Text('Nothing added in this period')),
+          ]),
+        ),
+      ),
+      SliverList.builder(itemCount: list.length, itemBuilder: (_, i) => tile(list[i])),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -397,7 +477,7 @@ class _HomeState extends State<Home> {
           title: Text(selected.isNotEmpty
               ? '${selected.length} selected'
               : tab == 1 ? 'Recent' : tab == 2 ? 'Favorites' : tab == 3 ? 'Settings'
-              : query != null ? (query!.isEmpty ? filter : 'Search: $query') : dash ? 'My Files' : dir == root ? 'Internal storage' : nameOf(dir)),
+              : cat != null ? (album == null ? cat! : nameOf(album!)) : query != null ? 'Search: $query' : dash ? 'My Files' : dir == root ? 'Internal storage' : nameOf(dir)),
           actions: busy != null ? null : [
             if (selected.isNotEmpty)
               PopupMenuButton<String>(
@@ -408,7 +488,7 @@ class _HomeState extends State<Home> {
                     PopupMenuItem(value: a, child: Text(a)),
                 ],
               )
-            else if (tab == 0 && !dash) ...[
+            else if (tab == 0 && !dash && cat == null) ...[
               PopupMenuButton<String>(
                 icon: const Icon(Icons.filter_list),
                 onSelected: (v) {
@@ -471,27 +551,37 @@ class _HomeState extends State<Home> {
                     : tab == 0 && dash && selected.isEmpty
                         ? Dashboard(
                             onBrowse: () => open(root),
+                            onOpen: open,
                             onCategory: (k) {
-                              dir = root;
+                              cat = k;
+                              album = null;
                               dash = false;
-                              filter = k;
-                              query = '';
                               run('Finding $k', () async {});
                             },
-                            recent: [for (final p in saved('recent').where(exists).take(5)) tile(p)],
+                            recent: const [],
                           )
-                        : RefreshIndicator(
+                        : tab == 1
+                            ? RefreshIndicator(onRefresh: load, child: recentView())
+                            : tab == 0 && cat != null && album == null
+                                ? GridView.extent(maxCrossAxisExtent: 180, padding: const EdgeInsets.all(12), children: [
+                                    for (final a in albums.entries)
+                                      FolderTile(nameOf(a.key), a.value.first, a.value.length, () {
+                                        dir = album = a.key;
+                                        load();
+                                      }),
+                                  ])
+                                : RefreshIndicator(
                         onRefresh: () async {
                           await ask();
                         },
-                        child: grid && items.isNotEmpty
+                        child: (grid || cat == 'Images' || cat == 'Videos') && items.isNotEmpty
                             ? GridView.extent(maxCrossAxisExtent: 130, children: [for (final p in items) card(p)])
                             : ListView.builder(
                           itemCount: items.isEmpty ? 1 : items.length,
                           itemBuilder: (_, i) => items.isEmpty ? const ListTile(title: Text('No files here')) : tile(items[i]),
                         ),
                       ),
-        floatingActionButton: clip.isNotEmpty && tab == 0 && !dash && busy == null && query == null
+        floatingActionButton: clip.isNotEmpty && tab == 0 && !dash && cat == null && busy == null && query == null
             ? FloatingActionButton.extended(onPressed: paste, icon: const Icon(Icons.paste), label: const Text('Paste here'))
             : null,
         bottomNavigationBar: NavigationBar(
@@ -501,6 +591,7 @@ class _HomeState extends State<Home> {
             setState(() {
               tab = i;
               dash = true;
+              cat = album = recentType = null;
               filter = 'All';
               query = null;
               selected.clear();

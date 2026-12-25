@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'main.dart';
+import 'more.dart';
 import 'screens.dart';
 import 'types.dart';
 
@@ -46,6 +47,7 @@ Widget fileIcon(String p, double size) {
     decoration: BoxDecoration(color: col.withAlpha(36), borderRadius: BorderRadius.circular(radius * .6)),
     child: Icon(icon, color: col, size: size * .6),
   );
+  if (!folder && (t == 'Videos' || t == 'Audio')) return mediaThumb(p, size, box);
   if (folder || t != 'Images') return box;
   return ClipRRect(
     borderRadius: BorderRadius.circular(radius * .6),
@@ -57,7 +59,8 @@ class Dashboard extends StatelessWidget {
   final void Function(String) onCategory;
   final VoidCallback onBrowse;
   final List<Widget> recent;
-  const Dashboard({super.key, required this.onCategory, required this.onBrowse, required this.recent});
+  final void Function(String) onOpen;
+  const Dashboard({super.key, required this.onCategory, required this.onBrowse, required this.recent, required this.onOpen});
 
   @override
   Widget build(BuildContext context) {
@@ -88,6 +91,7 @@ class Dashboard extends StatelessWidget {
           ),
         ),
       ),
+      Shortcuts(onOpen),
       const SizedBox(height: 24),
       const Text('Categories', style: head),
       GridView.count(
@@ -124,7 +128,7 @@ class Appearance extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Card(
+  Widget build(BuildContext context) => ValueListenableBuilder(valueListenable: look, builder: (_, __, ___) => Card(
         margin: const EdgeInsets.all(12),
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -151,5 +155,5 @@ class Appearance extends StatelessWidget {
             Slider(value: iconSize, min: 36, max: 64, onChanged: (v) => set(prefs.setDouble('icon', v))),
           ]),
         ),
-      );
+      ));
 }
