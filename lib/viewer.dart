@@ -75,7 +75,6 @@ class _ViewerState extends State<MediaViewer> {
           configs: ProImageEditorConfigs(
             textEditor: const TextEditorConfigs(
               initialBackgroundColorMode: LayerBackgroundMode.onlyColor,
-              canToggleBackgroundMode: false,
             ),
             mainEditor: const MainEditorConfigs(icons: MainEditorIcons(doneIcon: Icons.save), tools: [
               SubEditorMode.cropRotate, SubEditorMode.tune, SubEditorMode.paint,
