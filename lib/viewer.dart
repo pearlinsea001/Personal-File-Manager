@@ -281,9 +281,9 @@ class _VideoEditState extends State<VideoEdit> {
           video: pv.EditorVideo.file(File(widget.path)),
           startTime: Duration(milliseconds: range!.start.round()),
           endTime: Duration(milliseconds: range!.end.round()),
+          playbackSpeed: speed,
         )],
         enableAudio: audio,
-        playbackSpeed: speed,
         transform: pv.ExportTransform(rotateTurns: turns, flipX: flip),
       ));
       await FileIndex.changed([], [out]);
