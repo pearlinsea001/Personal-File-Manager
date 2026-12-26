@@ -27,9 +27,17 @@ class MainActivity : AudioServiceActivity() {
                 return@setMethodCallHandler
             }
             if (call.method == "brightness") {
-                val value = call.argument<Double>("value")!!.toFloat()
-                window.attributes = window.attributes.apply { screenBrightness = value }
+                // A fresh copy makes sure Android notices the change.
+                val params = android.view.WindowManager.LayoutParams()
+                params.copyFrom(window.attributes)
+                params.screenBrightness = call.argument<Double>("value")!!.toFloat()
+                window.attributes = params
                 result.success(null)
+                return@setMethodCallHandler
+            }
+            if (call.method == "light") {
+                val now = android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 128)
+                result.success((now / 255.0).coerceIn(0.0, 1.0))
                 return@setMethodCallHandler
             }
             if (call.method == "scan") {

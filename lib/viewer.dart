@@ -7,7 +7,9 @@ import 'package:pro_image_editor/pro_image_editor.dart';
 import 'package:pro_video_editor/pro_video_editor.dart' as pv;
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
+import 'bars.dart';
 import 'db.dart';
+import 'video_edit.dart';
 import 'extras.dart';
 import 'index.dart';
 import 'look.dart';
@@ -54,15 +56,27 @@ class _ViewerState extends State<MediaViewer> {
 
   Future<void> edit(String p) async {
     if (typeOf(p) == 'Videos') {
-      await Navigator.push(context, MaterialPageRoute(builder: (_) => VideoEdit(p)));
+      final out = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => VideoEdit(p)));
+      if (out != null && mounted) {
+        setState(() {
+          files[i] = out;
+          version++;
+        });
+      }
       return;
     }
     final ext = p.split('.').last.toLowerCase();
     final png = ext == 'png' || ext == 'webp';
     Uint8List? result;
-    await Navigator.push(context, MaterialPageRoute(builder: (x) => ProImageEditor.file(
+    await Navigator.push(context, MaterialPageRoute(builder: (x) => MediaQuery(
+        data: MediaQuery.of(x).copyWith(textScaler: TextScaler.noScaling),
+        child: Theme(data: ThemeData.dark(), child: ProImageEditor.file(
           File(p),
           configs: ProImageEditorConfigs(
+            textEditor: const TextEditorConfigs(
+              initialBackgroundColorMode: LayerBackgroundMode.onlyColor,
+              canToggleBackgroundMode: false,
+            ),
             mainEditor: const MainEditorConfigs(icons: MainEditorIcons(doneIcon: Icons.save), tools: [
               SubEditorMode.cropRotate, SubEditorMode.tune, SubEditorMode.paint,
               SubEditorMode.text, SubEditorMode.blur, SubEditorMode.emoji,
@@ -79,7 +93,7 @@ class _ViewerState extends State<MediaViewer> {
             },
             onCloseEditor: (_) => Navigator.pop(x),
           ),
-        )));
+        )))));
     if (result == null || !mounted) return;
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -296,6 +310,7 @@ class _PlayerState extends State<Player> {
       error = 'This file cannot be played';
     });
     native.invokeMethod<double>('volume').then((x) => volume = x ?? .5);
+    native.invokeMethod<double>('light').then((x) => light = x ?? .5);
   }
 
   /// Shows the controls, then fades them after 3 quiet seconds.
@@ -306,6 +321,15 @@ class _PlayerState extends State<Player> {
     hideBars = Timer(const Duration(seconds: 3), () {
       if (mounted) widget.chrome.value = false;
     });
+  }
+
+  void toggle() {
+    if (widget.chrome.value) {
+      hideBars?.cancel();
+      widget.chrome.value = false;
+    } else {
+      poke();
+    }
   }
 
   void showSlider(String which) {
@@ -355,8 +379,8 @@ class _PlayerState extends State<Player> {
     var right = true;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: poke,
-      onVerticalDragStart: (d) => right = d.globalPosition.dx > width / 2,
+      onTap: toggle,
+      onVerticalDragStart: (d) => right = d.localPosition.dx > width / 2,
       onVerticalDragUpdate: (d) {
         final which = right ? 'volume' : 'light';
         change(which, (right ? volume : light) - d.delta.dy / 250);
@@ -378,10 +402,17 @@ class _PlayerState extends State<Player> {
               child: AnimatedOpacity(
                 opacity: slider == which ? 1 : 0,
                 duration: const Duration(milliseconds: 250),
-                child: Column(children: [
-                  Expanded(child: RotatedBox(quarterTurns: 3, child: Slider(value: which == 'volume' ? volume : light, onChanged: (x) => change(which, x)))),
-                  Icon(which == 'volume' ? Icons.volume_up : Icons.brightness_6, color: Colors.white),
-                ]),
+                child: Center(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onVerticalDragUpdate: (d) => change(which, (which == 'volume' ? volume : light) - d.delta.dy / 130),
+                    child: FittedBox(fit: BoxFit.scaleDown, child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      BarColumn(which == 'volume' ? volume : light),
+                      const SizedBox(height: 8),
+                      Icon(which == 'volume' ? Icons.volume_up : Icons.brightness_6, color: Colors.white),
+                    ])),
+                  ),
+                ),
               ),
             ),
           ),
@@ -440,90 +471,3 @@ Future<String> merge(List<String> paths) async {
   return out;
 }
 
-class VideoEdit extends StatefulWidget {
-  final String path;
-  const VideoEdit(this.path, {super.key});
-  @override
-  State<VideoEdit> createState() => _VideoEditState();
-}
-
-class _VideoEditState extends State<VideoEdit> {
-  late final v = VideoPlayerController.file(File(widget.path));
-  RangeValues? range;
-  double speed = 1;
-  int turns = 0;
-  bool audio = true, flip = false, saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    v.initialize().then((_) {
-      if (mounted) setState(() => range = RangeValues(0, v.value.duration.inMilliseconds.toDouble()));
-    });
-  }
-
-  @override
-  void dispose() {
-    v.dispose();
-    super.dispose();
-  }
-
-  Future<void> save() async {
-    final m = ScaffoldMessenger.of(context);
-    setState(() => saving = true);
-    v.pause();
-    try {
-      final out = unique('${stem(widget.path)}_edited.mp4');
-      await pv.ProVideoEditor.instance.renderVideoToFile(out, pv.VideoRenderData(
-        videoSegments: [pv.VideoSegment(
-          video: pv.EditorVideo.file(File(widget.path)),
-          startTime: Duration(milliseconds: range!.start.round()),
-          endTime: Duration(milliseconds: range!.end.round()),
-          playbackSpeed: speed,
-        )],
-        enableAudio: audio,
-        transform: pv.ExportTransform(rotateTurns: turns, flipX: flip),
-      ));
-      await FileIndex.changed([], [out]);
-      m.showSnackBar(SnackBar(content: Text('Saved a copy: ${nameOf(out)}')));
-    } catch (e) {
-      m.showSnackBar(SnackBar(content: Text('Could not save: $e')));
-    }
-    if (mounted) setState(() => saving = false);
-  }
-
-  @override
-  Widget build(BuildContext context) => PopScope(
-        canPop: !saving,
-        child: Scaffold(
-          appBar: AppBar(title: const Text('Edit video'), actions: [
-            if (range != null && !saving) IconButton(icon: const Icon(Icons.save), onPressed: save),
-          ]),
-          body: range == null || saving
-              ? const Center(child: CircularProgressIndicator())
-              : ListView(padding: const EdgeInsets.all(16), children: [
-                  SizedBox(
-                    height: 300,
-                    child: Center(child: GestureDetector(
-                      onTap: () => v.value.isPlaying ? v.pause() : v.play(),
-                      child: RotatedBox(quarterTurns: turns, child: Transform.flip(flipX: flip,
-                          child: AspectRatio(aspectRatio: v.value.aspectRatio, child: VideoPlayer(v)))),
-                    )),
-                  ),
-                  Text('Trim: ${(range!.start / 1000).toStringAsFixed(1)}s to ${(range!.end / 1000).toStringAsFixed(1)}s'),
-                  RangeSlider(values: range!, max: v.value.duration.inMilliseconds.toDouble(), onChanged: (r) {
-                    if (r.end - r.start < 500) return;
-                    v.seekTo(Duration(milliseconds: (r.start != range!.start ? r.start : r.end).round()));
-                    setState(() => range = r);
-                  }),
-                  Wrap(spacing: 8, children: [
-                    for (final s in [0.5, 1.0, 1.5, 2.0])
-                      ChoiceChip(label: Text('${s}x'), selected: speed == s, onSelected: (_) => setState(() => speed = s)),
-                  ]),
-                  SwitchListTile(title: const Text('Sound'), value: audio, onChanged: (x) => setState(() => audio = x)),
-                  SwitchListTile(title: const Text('Mirror'), value: flip, onChanged: (x) => setState(() => flip = x)),
-                  ListTile(title: const Text('Rotate'), trailing: const Icon(Icons.rotate_right), onTap: () => setState(() => turns = (turns + 1) % 4)),
-                ]),
-        ),
-      );
-}

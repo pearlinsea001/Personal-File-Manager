@@ -9,6 +9,7 @@ import 'extras.dart';
 import 'viewer.dart';
 import 'index.dart';
 import 'look.dart';
+import 'bars.dart';
 import 'music.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'more.dart';
@@ -118,7 +119,8 @@ class _HomeState extends State<Home> {
   String filter = 'All';
   bool get grid => prefs.getBool('grid') ?? false;
   bool get hidden => prefs.getBool('hidden') ?? false;
-  String get sort => prefs.getString('sort') ?? 'Name';
+  String get sortKey => cat != null ? 'csort' : 'sort';
+  String get sort => prefs.getString(sortKey) ?? (cat != null ? 'Date' : 'Name');
 
   @override
   void initState() {
@@ -141,7 +143,7 @@ class _HomeState extends State<Home> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$m')));
   }
 
-  bool get desc => prefs.getBool('desc') ?? sort != 'Name';
+  bool get desc => prefs.getBool('${sortKey}Desc') ?? sort != 'Name';
 
   List<String> sorted(List<String> list) {
     final stats = {for (final p in list) p: FileStat.statSync(p)};
@@ -169,10 +171,10 @@ class _HomeState extends State<Home> {
 
   Future<void> sortBy(String v) async {
     if (v == 'Ascending' || v == 'Descending') {
-      await prefs.setBool('desc', v == 'Descending');
+      await prefs.setBool('${sortKey}Desc', v == 'Descending');
     } else {
-      await prefs.setString('sort', v == 'Time' ? 'Date' : v);
-      await prefs.remove('desc');
+      await prefs.setString(sortKey, v == 'Time' ? 'Date' : v);
+      await prefs.remove('${sortKey}Desc');
     }
     await load();
   }
@@ -239,8 +241,13 @@ class _HomeState extends State<Home> {
         if (FileIndex.paths.isEmpty) await FileIndex.refresh();
         final all = FileIndex.albums(cat!, hidden);
         if (album == null) groups = all;
-        found = (all[album] ?? []).where((p) => File(p).existsSync()).toList();
-        if (prefs.containsKey('sort')) found = sorted(found);
+        final skip = prefs.getStringList('hiddenAlbums') ?? [];
+        found = (album == '*'
+                ? [for (final a in all.entries) if (!skip.contains(a.key)) ...a.value]
+                : all[album] ?? <String>[])
+            .where((p) => File(p).existsSync())
+            .toList();
+        found = sorted(found);
       } else {
         final q = query?.toLowerCase();
         final src = q == null ? Directory(dir).list() : walk(dir);
@@ -405,8 +412,22 @@ class _HomeState extends State<Home> {
   }
 
   /// Pull to refresh: full scan for files Android has not indexed.
+  List<MapEntry<String, List<String>>> shownAlbums() {
+    final skip = prefs.getStringList('hiddenAlbums') ?? [];
+    return albums.entries.where((a) => !skip.contains(a.key)).toList();
+  }
+
+  /// Albums arrive newest first. Size means number of files here.
+  List<MapEntry<String, List<String>>> sortedAlbums() {
+    var list = shownAlbums();
+    if (sort == 'Name') list.sort((a, b) => nameOf(a.key).toLowerCase().compareTo(nameOf(b.key).toLowerCase()));
+    if (sort == 'Size') list.sort((a, b) => a.value.length.compareTo(b.value.length));
+    if (sort == 'Date') list = list.reversed.toList();
+    return desc ? list.reversed.toList() : list;
+  }
+
   Future<void> deepScan() async {
-    final found = await scanAlbums(cat!, hidden, album);
+    final found = await scanAlbums(cat!, hidden, album == '*' ? null : album);
     await FileIndex.changed([], [for (final l in found.values) ...l]);
     await load();
   }
@@ -643,11 +664,11 @@ class _HomeState extends State<Home> {
           title: Text(selected.isNotEmpty
               ? '${selected.length} selected'
               : tab == 1 ? 'Recent' : tab == 2 ? 'Favorites' : tab == 3 ? 'Settings'
-              : cat != null ? (album == null ? cat! : nameOf(album!)) : query != null ? 'Search: $query' : dash ? 'Folderly' : dir == root ? 'Internal storage' : nameOf(dir)),
+              : cat != null ? (album == null ? cat! : album == '*' ? 'All' : nameOf(album!)) : query != null ? 'Search: $query' : dash ? 'Folderly' : dir == root ? 'Internal storage' : nameOf(dir)),
           actions: busy != null ? null : [
             if (selected.isNotEmpty)
               IconButton(icon: const Icon(Icons.select_all), tooltip: 'Select all', onPressed: () => setState(() => selected.addAll(items))),
-            if (selected.isEmpty && (tab == 2 || (tab == 0 && !dash && album != null)))
+            if (selected.isEmpty && tab == 2)
               PopupMenuButton<String>(
                 icon: const Icon(Icons.sort),
                 tooltip: 'Sort by',
@@ -663,7 +684,8 @@ class _HomeState extends State<Home> {
               ),
             if (cat != null && selected.isEmpty)
               PopupMenuButton<String>(
-                onSelected: (_) async {
+                onSelected: (a) async {
+                  if (a == 'Sort by') return folderMenu(a);
                   if (!await unlock(context) || !mounted) return;
                   final p = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const AlbumsScreen()));
                   if (p != null) {
@@ -672,7 +694,7 @@ class _HomeState extends State<Home> {
                   }
                   load();
                 },
-                itemBuilder: (_) => [entry('Albums', Icons.photo_album)],
+                itemBuilder: (_) => [entry('Sort by', Icons.sort), entry('Albums', Icons.photo_album)],
               ),
             if (selected.isNotEmpty)
               PopupMenuButton<String>(
@@ -702,7 +724,7 @@ class _HomeState extends State<Home> {
               ),
           ],
         ),
-        body: busy != null
+        body: ScrollBars(child: busy != null
             ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
                 const CircularProgressIndicator(),
                 const SizedBox(height: 16),
@@ -759,7 +781,15 @@ class _HomeState extends State<Home> {
                             ? RefreshIndicator(onRefresh: load, child: recentView())
                             : tab == 0 && cat != null && album == null
                                 ? RefreshIndicator(onRefresh: deepScan, child: GridView.extent(maxCrossAxisExtent: 180, padding: const EdgeInsets.all(12), children: [
-                                    for (final a in albums.entries.where((a) => !(prefs.getStringList('hiddenAlbums') ?? []).contains(a.key)))
+                                    if (albums.isNotEmpty)
+                                      FolderTile('All', shownAlbums().isEmpty ? root : shownAlbums().first.value.first,
+                                          shownAlbums().fold(0, (n, a) => n + a.value.length), () {
+                                        dir = root;
+                                        album = '*';
+                                        items = [];
+                                        load();
+                                      }),
+                                    for (final a in sortedAlbums())
                                       GestureDetector(
                                         onLongPress: () async {
                                           final ok = await showDialog<bool>(context: context, builder: (x) => AlertDialog(
@@ -794,6 +824,7 @@ class _HomeState extends State<Home> {
                           itemBuilder: (_, i) => items.isEmpty ? const ListTile(title: Text('No files here')) : tile(items[i]),
                         ),
                       ),
+        ),
         floatingActionButton: clip.isNotEmpty && tab == 0 && !dash && cat == null && busy == null && query == null
             ? FloatingActionButton.extended(onPressed: paste, icon: const Icon(Icons.paste), label: const Text('Paste here'))
             : null,
