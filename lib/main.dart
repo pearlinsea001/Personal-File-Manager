@@ -135,6 +135,51 @@ class _HomeState extends State<Home> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$m')));
   }
 
+  bool get desc => prefs.getBool('desc') ?? sort != 'Name';
+
+  List<String> sorted(List<String> list) {
+    final stats = {for (final p in list) p: FileStat.statSync(p)};
+    return list..sort((a, b) {
+      final x = stats[a]!, y = stats[b]!;
+      final ad = x.type == FileSystemEntityType.directory;
+      if (ad != (y.type == FileSystemEntityType.directory)) return ad ? -1 : 1;
+      final c = sort == 'Size'
+          ? x.size.compareTo(y.size)
+          : sort == 'Date' ? x.modified.compareTo(y.modified) : nameOf(a).toLowerCase().compareTo(nameOf(b).toLowerCase());
+      return desc ? -c : c;
+    });
+  }
+
+  PopupMenuItem<String> entry(String value, IconData icon, [bool on = false]) => PopupMenuItem(
+        value: value,
+        height: 36,
+        child: Row(children: [
+          Icon(icon, size: 18),
+          const SizedBox(width: 10),
+          Text(value),
+          if (on) ...[const SizedBox(width: 10), const Icon(Icons.check, size: 16)],
+        ]),
+      );
+
+  Future<void> sortBy(String v) async {
+    if (v == 'Ascending' || v == 'Descending') {
+      await prefs.setBool('desc', v == 'Descending');
+    } else {
+      await prefs.setString('sort', v == 'Time' ? 'Date' : v);
+      await prefs.remove('desc');
+    }
+    await load();
+  }
+
+  Future<void> password(bool remove) async {
+    final old = prefs.getString('pass');
+    if (old != null && !await unlock(context)) return;
+    await prefs.remove('pass');
+    await prefs.setBool('noPass', remove);
+    if (!remove && mounted && !await unlock(context) && old != null) await prefs.setString('pass', old);
+    if (mounted) setState(() {});
+  }
+
   Future<void> load() async {
     var found = <String>[];
     var groups = albums;
@@ -144,12 +189,13 @@ class _HomeState extends State<Home> {
       if (tab == 1) {
         found = await recentlyAdded(days);
       } else if (tab == 2) {
-        found = saved('fav').where(exists).toList();
+        found = sorted(saved('fav').where(exists).toList());
       } else if (tab == 0 && cat != null) {
         if (FileIndex.paths.isEmpty) await FileIndex.refresh();
         final all = FileIndex.albums(cat!, hidden);
         if (album == null) groups = all;
         found = (all[album] ?? []).where((p) => File(p).existsSync()).toList();
+        if (prefs.containsKey('sort')) found = sorted(found);
       } else {
         final q = query?.toLowerCase();
         final src = q == null ? Directory(dir).list() : walk(dir);
@@ -158,15 +204,7 @@ class _HomeState extends State<Home> {
           if (e.path != vault && (hidden || !n.startsWith('.')) && (q == null || n.toLowerCase().contains(q)) &&
               (filter == 'All' || (q == null && e is Directory) || (e is File && typeOf(n) == filter))) found.add(e.path);
         }
-        final stats = {for (final p in found) p: FileStat.statSync(p)};
-        found.sort((a, b) {
-          final x = stats[a]!, y = stats[b]!;
-          final ad = x.type == FileSystemEntityType.directory;
-          if (ad != (y.type == FileSystemEntityType.directory)) return ad ? -1 : 1;
-          if (sort == 'Size') return y.size.compareTo(x.size);
-          if (sort == 'Date') return y.modified.compareTo(x.modified);
-          return nameOf(a).toLowerCase().compareTo(nameOf(b).toLowerCase());
-        });
+        found = sorted(found);
       }
     } catch (e) {
       say('Cannot open this folder: $e');
@@ -351,6 +389,12 @@ class _HomeState extends State<Home> {
       await Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(media, media.indexOf(p))));
       return load();
     }
+    if (typeOf(p) == 'Audio') {
+      var songs = items.where((x) => typeOf(x) == 'Audio' && exists(x)).toList();
+      if (!songs.contains(p)) songs = [p];
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => AudioScreen(songs, songs.indexOf(p))));
+      return;
+    }
     final ext = p.split('.').last.toLowerCase();
     Widget? view;
     if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].contains(ext)) {
@@ -453,6 +497,10 @@ class _HomeState extends State<Home> {
         ),
       );
 
+  Widget head(String t) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+      child: Text(t, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)));
+
   Widget menu() => Drawer(
         child: SafeArea(
           child: ListView(padding: const EdgeInsets.all(12), children: [
@@ -549,6 +597,20 @@ class _HomeState extends State<Home> {
           actions: busy != null ? null : [
             if (selected.isNotEmpty)
               IconButton(icon: const Icon(Icons.select_all), tooltip: 'Select all', onPressed: () => setState(() => selected.addAll(items))),
+            if (selected.isEmpty && (tab == 2 || (tab == 0 && !dash && (cat == null || album != null))))
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.sort),
+                tooltip: 'Sort by',
+                onSelected: sortBy,
+                itemBuilder: (_) => [
+                  entry('Name', Icons.sort_by_alpha, sort == 'Name'),
+                  entry('Time', Icons.schedule, sort == 'Date'),
+                  entry('Size', Icons.data_usage, sort == 'Size'),
+                  const PopupMenuDivider(),
+                  entry('Ascending', Icons.arrow_upward, !desc),
+                  entry('Descending', Icons.arrow_downward, desc),
+                ],
+              ),
             if (cat != null && selected.isEmpty)
               PopupMenuButton<String>(
                 onSelected: (_) async {
@@ -570,7 +632,11 @@ class _HomeState extends State<Home> {
                       selected.every(saved('fav').contains) ? 'Unfavorite' : 'Favorite',
                       if (selected.length > 1 && selected.every((p) => typeOf(p) == 'Videos')) 'Merge videos',
                       if (tab == 0) 'Zip', if (tab == 0 && selected.length == 1) 'Unzip'])
-                    PopupMenuItem(value: a, child: Text(a)),
+                    entry(a, const {
+                      'Share': Icons.share, 'Copy': Icons.copy, 'Move': Icons.drive_file_move, 'Rename': Icons.edit,
+                      'Delete': Icons.delete, 'Hide': Icons.visibility_off, 'Favorite': Icons.star, 'Unfavorite': Icons.star_border,
+                      'Merge videos': Icons.merge, 'Zip': Icons.folder_zip, 'Unzip': Icons.unarchive,
+                    }[a]!),
                 ],
               )
             else if (tab == 0 && !dash && cat == null) ...[
@@ -609,7 +675,9 @@ class _HomeState extends State<Home> {
               ]))
             : tab == 3
                 ? ListView(children: [
+                    head('Appearance'),
                     const Appearance(),
+                    head('Files and lists'),
                     SwitchListTile(title: const Text('Show hidden files'), value: hidden, onChanged: (v) async {
                       await prefs.setBool('hidden', v);
                       setState(() {});
@@ -618,15 +686,16 @@ class _HomeState extends State<Home> {
                       await prefs.setBool('grid', v);
                       setState(() {});
                     }),
-                    for (final s in ['Name', 'Date', 'Size'])
-                      ListTile(
-                        title: Text('Sort by ${s.toLowerCase()}'),
-                        trailing: sort == s ? const Icon(Icons.check) : null,
-                        onTap: () async {
-                          await prefs.setString('sort', s);
-                          setState(() {});
-                        },
-                      ),
+                    head('Home screen'),
+                    SwitchListTile(title: const Text('Grey tile backgrounds'), value: prefs.getBool('tiles') ?? true, onChanged: (v) async {
+                      await prefs.setBool('tiles', v);
+                      look.value++;
+                      setState(() {});
+                    }),
+                    head('Security'),
+                    ListTile(leading: const Icon(Icons.key), title: Text(prefs.getString('pass') == null ? 'Set password' : 'Change password'), onTap: () => password(false)),
+                    if (prefs.getString('pass') != null)
+                      ListTile(leading: const Icon(Icons.lock_open), title: const Text('Delete password'), onTap: () => password(true)),
                   ])
                 : !allowed
                     ? Center(child: FilledButton(onPressed: () async {

@@ -17,6 +17,12 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "files/native").setMethodCallHandler { call, result ->
+            if (call.method == "brightness") {
+                val value = call.argument<Double>("value")!!.toFloat()
+                window.attributes = window.attributes.apply { screenBrightness = value }
+                result.success(null)
+                return@setMethodCallHandler
+            }
             if (call.method == "scan") {
                 val list = call.argument<List<String>>("paths")!!
                 if (list.isNotEmpty()) android.media.MediaScannerConnection.scanFile(this, list.toTypedArray(), null, null)

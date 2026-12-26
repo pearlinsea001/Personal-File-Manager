@@ -30,7 +30,7 @@ ThemeData themeFor(Brightness b) {
     scaffoldBackgroundColor: c.surface,
     appBarTheme: AppBarTheme(backgroundColor: c.surface, scrolledUnderElevation: 0,
         titleTextStyle: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: c.onSurface)),
-    cardTheme: CardThemeData(elevation: 0, color: c.surfaceContainerHigh, shape: shape),
+    cardTheme: CardThemeData(elevation: 0, color: (prefs.getBool('tiles') ?? true) ? c.surfaceContainerHigh : Colors.transparent, shape: shape),
     listTileTheme: ListTileThemeData(shape: shape, selectedTileColor: c.primary.withOpacity(selectAlpha)),
     navigationBarTheme: NavigationBarThemeData(height: 68, backgroundColor: c.surfaceContainer),
   );
