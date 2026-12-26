@@ -1,14 +1,36 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'look.dart';
 import 'main.dart';
 import 'screens.dart';
+import 'types.dart';
 
 final _thumbs = <String, Future<Uint8List?>>{};
 
+/// Scans in the background so the screen never freezes.
+/// With [dir] set, only that folder is read.
+Future<Map<String, List<String>>> scanAlbums(String type, bool hidden, String? dir) => Isolate.run(() async {
+      final groups = <String, List<String>>{};
+      final times = <String, DateTime>{};
+      Stream<FileSystemEntity> src = dir == null ? walk(root) : Directory(dir).list();
+      await for (final e in src) {
+        if (e is File && typeOf(e.path) == type && (hidden || !e.path.contains('/.'))) {
+          (groups[e.parent.path] ??= []).add(e.path);
+          times[e.path] = FileStat.statSync(e.path).modified;
+        }
+      }
+      for (final l in groups.values) {
+        l.sort((a, b) => times[b]!.compareTo(times[a]!));
+      }
+      return groups;
+    });
+
+void clearThumbs() => _thumbs.clear();
+
 Widget mediaThumb(String p, double size, Widget fallback) => FutureBuilder<Uint8List?>(
-      future: _thumbs[p] ??= native.invokeMethod<Uint8List>('thumb', {'path': p}),
+      future: _thumbs[p] ??= (_thumbs.length > 600 ? (_thumbs..clear()) : _thumbs)[p] = native.invokeMethod<Uint8List>('thumb', {'path': p}),
       builder: (_, s) => s.data == null
           ? fallback
           : ClipRRect(
@@ -85,6 +107,34 @@ class UserShortcuts extends StatelessWidget {
     );
   }
 
+  Future<void> remove(BuildContext context, List<String> list, String p) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (x) => AlertDialog(
+        title: Text('Remove shortcut "${nameOf(p)}"?'),
+        content: const Text('The folder and its files stay on your phone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(x, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(x, true), child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (ok == true) await save([...list]..remove(p));
+  }
+
+  Widget cell(IconData icon, String label, VoidCallback tap, [VoidCallback? hold]) => Card(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(radius),
+          onTap: tap,
+          onLongPress: hold,
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 32),
+            const SizedBox(height: 6),
+            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ]),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
         valueListenable: shortcutsChanged,
@@ -92,28 +142,25 @@ class UserShortcuts extends StatelessWidget {
           final list = prefs.getStringList('shortcuts') ?? [];
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Padding(padding: EdgeInsets.fromLTRB(4, 16, 4, 8), child: Text('Shortcuts', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
-            for (final p in list)
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.folder_special_rounded),
-                  title: Text(nameOf(p)),
-                  onTap: () {
+            GridView.count(
+              crossAxisCount: 3,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: EdgeInsets.zero,
+              children: [
+                for (final p in list)
+                  cell(Icons.folder_special_rounded, nameOf(p), () {
                     if (Directory(p).existsSync()) {
                       onOpen(p);
                     } else {
                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('This folder no longer exists')));
                     }
-                  },
-                  trailing: IconButton(icon: const Icon(Icons.delete_outline), tooltip: 'Remove shortcut', onPressed: () => save([...list]..remove(p))),
-                ),
-              ),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.add),
-              label: const Text('Add shortcut'),
-              onPressed: () async {
-                final p = await pick(context);
-                if (p != null && !list.contains(p)) await save([...list, p]);
-              },
+                  }, () => remove(context, list, p)),
+                cell(Icons.add_rounded, 'Add', () async {
+                  final p = await pick(context);
+                  if (p != null && !list.contains(p)) await save([...list, p]);
+                }),
+              ],
             ),
           ]);
         },

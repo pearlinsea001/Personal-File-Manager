@@ -47,12 +47,8 @@ Widget fileIcon(String p, double size) {
     decoration: BoxDecoration(color: col.withAlpha(36), borderRadius: BorderRadius.circular(radius * .6)),
     child: Icon(icon, color: col, size: size * .6),
   );
-  if (!folder && (t == 'Videos' || t == 'Audio')) return mediaThumb(p, size, box);
-  if (folder || t != 'Images') return box;
-  return ClipRRect(
-    borderRadius: BorderRadius.circular(radius * .6),
-    child: Image.file(File(p), width: size, height: size, fit: BoxFit.cover, cacheWidth: 250, errorBuilder: (_, __, ___) => box),
-  );
+  if (!folder && (t == 'Images' || t == 'Videos' || t == 'Audio')) return mediaThumb(p, size, box);
+  return box;
 }
 
 class Dashboard extends StatelessWidget {
@@ -91,7 +87,6 @@ class Dashboard extends StatelessWidget {
           ),
         ),
       ),
-      UserShortcuts(onOpen),
       const SizedBox(height: 24),
       const Text('Categories', style: head),
       GridView.count(
@@ -114,6 +109,7 @@ class Dashboard extends StatelessWidget {
             ),
         ],
       ),
+      UserShortcuts(onOpen),
       if (recent.isNotEmpty) ...[const SizedBox(height: 16), const Text('Recent', style: head), ...recent],
     ]);
   }

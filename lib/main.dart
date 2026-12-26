@@ -5,6 +5,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'db.dart';
+import 'index.dart';
 import 'look.dart';
 import 'more.dart';
 import 'screens.dart';
@@ -68,6 +69,7 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   prefs = await SharedPreferences.getInstance();
   await Store.init();
+  await FileIndex.init();
   runApp(ValueListenableBuilder(
     valueListenable: look,
     builder: (_, __, ___) => MaterialApp(
@@ -93,7 +95,8 @@ class _HomeState extends State<Home> {
   String dir = root;
   bool dash = true;
   String? cat, album, recentType;
-  int days = 7;
+  int days = 7, gen = 0;
+  bool loading = false;
   Map<String, List<String>> albums = {};
   String? query, busy;
   bool stop = false, cut = false, allowed = false;
@@ -116,6 +119,11 @@ class _HomeState extends State<Home> {
     allowed = await Permission.manageExternalStorage.request().isGranted ||
         await Permission.storage.request().isGranted;
     await load();
+    if (allowed) {
+      FileIndex.refresh().then((_) {
+        if (mounted && cat != null) load();
+      }).catchError(say);
+    }
   }
 
   void say(Object m) {
@@ -124,24 +132,19 @@ class _HomeState extends State<Home> {
 
   Future<void> load() async {
     var found = <String>[];
+    var groups = albums;
+    final g = ++gen;
+    setState(() => loading = true);
     try {
       if (tab == 1) {
         found = await recentlyAdded(days);
       } else if (tab == 2) {
         found = saved('fav').where(exists).toList();
       } else if (tab == 0 && cat != null) {
-        final groups = <String, List<String>>{};
-        await for (final e in walk(root)) {
-          if (e is File && typeOf(e.path) == cat && (hidden || !e.path.contains('/.'))) {
-            (groups[e.parent.path] ??= []).add(e.path);
-          }
-        }
-        for (final l in groups.values) {
-          final t = {for (final p in l) p: FileStat.statSync(p).modified};
-          l.sort((a, b) => t[b]!.compareTo(t[a]!));
-        }
-        albums = groups;
-        found = groups[album] ?? [];
+        if (FileIndex.paths.isEmpty) await FileIndex.refresh();
+        final all = FileIndex.albums(cat!, hidden);
+        if (album == null) groups = all;
+        found = (all[album] ?? []).where((p) => File(p).existsSync()).toList();
       } else {
         final q = query?.toLowerCase();
         final src = q == null ? Directory(dir).list() : walk(dir);
@@ -163,7 +166,13 @@ class _HomeState extends State<Home> {
     } catch (e) {
       say('Cannot open this folder: $e');
     }
-    if (mounted) setState(() => items = found);
+    // A newer request has started: drop this older result.
+    if (!mounted || g != gen) return;
+    setState(() {
+      items = found;
+      albums = groups;
+      loading = false;
+    });
   }
 
   /// Runs a file task with a progress bar, then refreshes.
@@ -201,10 +210,13 @@ class _HomeState extends State<Home> {
   bool valid(String? n) => n != null && n.isNotEmpty && !n.contains('/') && n != '.' && n != '..';
 
   Future<void> paste() => run(cut ? 'Moving' : 'Copying', () async {
+        final made = <String>[], gone = <String>[];
         for (final from in clip) {
           if ('$dir/'.startsWith('$from/')) throw 'A folder cannot go inside itself';
           if (cut && from == '$dir/${nameOf(from)}') continue;
           final to = unique('$dir/${nameOf(from)}');
+          made.add(to);
+          if (cut) gone.add(from);
           if (cut) {
             try {
               await FileSystemEntity.isDirectory(from) ? await Directory(from).rename(to) : await File(from).rename(to);
@@ -219,6 +231,7 @@ class _HomeState extends State<Home> {
           }
         }
         if (cut) clip = [];
+        await FileIndex.changed(gone.where((p) => !exists(p)).toList(), made);
       });
 
   Future<void> action(String a) async {
@@ -242,6 +255,7 @@ class _HomeState extends State<Home> {
         final to = '${old.substring(0, old.lastIndexOf('/'))}/$n';
         if (exists(to)) throw 'That name is already used';
         FileSystemEntity.isDirectorySync(old) ? await Directory(old).rename(to) : await File(old).rename(to);
+        await FileIndex.changed([old], [to]);
       });
     } else if (a == 'Delete') {
       final ok = await showDialog<bool>(
@@ -258,6 +272,7 @@ class _HomeState extends State<Home> {
       await run('Deleting', () async {
         for (final p in paths) {
           FileSystemEntity.isDirectorySync(p) ? await Directory(p).delete(recursive: true) : await File(p).delete();
+          await FileIndex.changed([p], []);
         }
       });
     } else if (a == 'Favorite') {
@@ -267,22 +282,38 @@ class _HomeState extends State<Home> {
       await run('Saving', () async {});
     } else if (a == 'Zip') {
       await run('Compressing', () async {
-        final zip = ZipFileEncoder()..create(unique('$dir/Archive.zip'));
+        final target = unique('$dir/Archive.zip');
+        final zip = ZipFileEncoder()..create(target);
         for (final p in paths) {
           FileSystemEntity.isDirectorySync(p) ? await zip.addDirectory(Directory(p)) : await zip.addFile(File(p));
         }
         await zip.close();
+        await FileIndex.changed([], [target]);
       });
     } else if (a == 'Unzip') {
       final p = paths.first;
       await run('Extracting', () async {
         if (!p.toLowerCase().endsWith('.zip')) throw 'Select a .zip file';
-        await extractFileToDisk(p, unique(p.substring(0, p.length - 4)));
+        final out = unique(p.substring(0, p.length - 4));
+        await extractFileToDisk(p, out);
+        await FileIndex.changed([], [out]);
       });
     }
   }
 
+  /// Pull to refresh: full scan for files Android has not indexed.
+  Future<void> deepScan() async {
+    final found = await scanAlbums(cat!, hidden, album);
+    await FileIndex.changed([], [for (final l in found.values) ...l]);
+    await load();
+  }
+
   Future<void> open(String p) async {
+    if (!exists(p)) {
+      say('This file no longer exists');
+      await FileIndex.changed([p], []);
+      return load();
+    }
     if (FileSystemEntity.isDirectorySync(p)) {
       setState(() {
         dir = p;
@@ -477,7 +508,7 @@ class _HomeState extends State<Home> {
           title: Text(selected.isNotEmpty
               ? '${selected.length} selected'
               : tab == 1 ? 'Recent' : tab == 2 ? 'Favorites' : tab == 3 ? 'Settings'
-              : cat != null ? (album == null ? cat! : nameOf(album!)) : query != null ? 'Search: $query' : dash ? 'My Files' : dir == root ? 'Internal storage' : nameOf(dir)),
+              : cat != null ? (album == null ? cat! : nameOf(album!)) : query != null ? 'Search: $query' : dash ? 'Folderly' : dir == root ? 'Internal storage' : nameOf(dir)),
           actions: busy != null ? null : [
             if (selected.isNotEmpty)
               PopupMenuButton<String>(
@@ -556,26 +587,34 @@ class _HomeState extends State<Home> {
                               cat = k;
                               album = null;
                               dash = false;
-                              run('Finding $k', () async {});
+                              albums = {};
+                              items = [];
+                              load();
                             },
                             recent: const [],
                           )
+                        : loading && cat != null && (album == null ? albums.isEmpty : items.isEmpty)
+                            ? const Center(child: CircularProgressIndicator())
                         : tab == 1
                             ? RefreshIndicator(onRefresh: load, child: recentView())
                             : tab == 0 && cat != null && album == null
-                                ? GridView.extent(maxCrossAxisExtent: 180, padding: const EdgeInsets.all(12), children: [
+                                ? RefreshIndicator(onRefresh: deepScan, child: GridView.extent(maxCrossAxisExtent: 180, padding: const EdgeInsets.all(12), children: [
                                     for (final a in albums.entries)
                                       FolderTile(nameOf(a.key), a.value.first, a.value.length, () {
                                         dir = album = a.key;
+                                        items = [];
                                         load();
                                       }),
-                                  ])
+                                  ]))
                                 : RefreshIndicator(
                         onRefresh: () async {
-                          await ask();
+                          cat != null ? await deepScan() : await ask();
                         },
                         child: (grid || cat == 'Images' || cat == 'Videos') && items.isNotEmpty
-                            ? GridView.extent(maxCrossAxisExtent: 130, children: [for (final p in items) card(p)])
+                            ? GridView.builder(
+                                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 130),
+                                itemCount: items.length,
+                                itemBuilder: (_, i) => card(items[i]))
                             : ListView.builder(
                           itemCount: items.isEmpty ? 1 : items.length,
                           itemBuilder: (_, i) => items.isEmpty ? const ListTile(title: Text('No files here')) : tile(items[i]),

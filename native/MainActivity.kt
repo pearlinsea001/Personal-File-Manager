@@ -12,14 +12,38 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
+
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "files/native").setMethodCallHandler { call, result ->
+            if (call.method == "scan") {
+                val list = call.argument<List<String>>("paths")!!
+                if (list.isNotEmpty()) android.media.MediaScannerConnection.scanFile(this, list.toTypedArray(), null, null)
+                result.success(null)
+                return@setMethodCallHandler
+            }
+            if (call.method == "index") {
+                pool.execute {
+                    val out = mutableListOf<String>()
+                    try {
+                        trimThumbs()
+                        contentResolver.query(android.provider.MediaStore.Files.getContentUri("external"),
+                            arrayOf("_data"), null, null, "date_modified DESC")?.use { c ->
+                            while (c.moveToNext()) c.getString(0)?.let { out.add(it) }
+                        }
+                        runOnUiThread { result.success(out) }
+                    } catch (e: Exception) {
+                        runOnUiThread { result.error("index", e.message, null) }
+                    }
+                }
+                return@setMethodCallHandler
+            }
             if (call.method == "thumb") {
-                Thread {
-                    val bytes = try { thumb(call.argument<String>("path")!!) } catch (e: Exception) { null }
+                pool.execute {
+                    val bytes = try { cachedThumb(call.argument<String>("path")!!) } catch (e: Exception) { null }
                     runOnUiThread { result.success(bytes) }
-                }.start()
+                }
                 return@setMethodCallHandler
             }
             try {
@@ -57,7 +81,32 @@ class MainActivity : FlutterActivity() {
         return out
     }
 
+    private fun thumbDir() = File(cacheDir, "thumbs").apply { mkdirs() }
+
+    /** Thumbnails are saved, so each is made only once. */
+    private fun cachedThumb(path: String): ByteArray? {
+        val source = File(path)
+        val key = java.security.MessageDigest.getInstance("MD5")
+            .digest("$path|${source.lastModified()}|${source.length()}".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val saved = File(thumbDir(), key)
+        if (saved.exists()) return saved.readBytes()
+        return thumb(path)?.also { saved.writeBytes(it) }
+    }
+
+    private fun trimThumbs() {
+        val files = thumbDir().listFiles() ?: return
+        var total = files.sumOf { it.length() }
+        for (f in files.sortedBy { it.lastModified() }) {
+            if (total <= 200L * 1024 * 1024) break
+            total -= f.length()
+            f.delete()
+        }
+    }
+
     private fun thumb(path: String): ByteArray? {
+        val ext = path.substringAfterLast('.').lowercase()
+        if (ext in listOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic")) return image(path)
         val m = android.media.MediaMetadataRetriever()
         try {
             m.setDataSource(path)
@@ -69,6 +118,24 @@ class MainActivity : FlutterActivity() {
         } finally {
             m.release()
         }
+    }
+
+    private fun image(path: String): ByteArray? {
+        val size = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(path, size)
+        val sample = maxOf(1, minOf(size.outWidth, size.outHeight) / 320)
+        val bitmap = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(File(path))) { d, _, _ ->
+                d.setTargetSampleSize(sample)
+                d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        } else {
+            android.graphics.BitmapFactory.decodeFile(path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: return null
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        bitmap.recycle()
+        return out.toByteArray()
     }
 
     private fun <T> pdf(path: String, use: (PdfRenderer) -> T): T =
