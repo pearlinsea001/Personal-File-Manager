@@ -5,18 +5,27 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
 
-class MainActivity : FlutterActivity() {
+class MainActivity : AudioServiceActivity() {
     private val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "files/native").setMethodCallHandler { call, result ->
+            if (call.method == "volume") {
+                val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+                val stream = android.media.AudioManager.STREAM_MUSIC
+                val max = audio.getStreamMaxVolume(stream)
+                // Flag 0 keeps Android's volume popup hidden.
+                call.argument<Double>("value")?.let { audio.setStreamVolume(stream, Math.round(it * max).toInt(), 0) }
+                result.success(audio.getStreamVolume(stream).toDouble() / max)
+                return@setMethodCallHandler
+            }
             if (call.method == "brightness") {
                 val value = call.argument<Double>("value")!!.toFloat()
                 window.attributes = window.attributes.apply { screenBrightness = value }

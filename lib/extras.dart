@@ -81,9 +81,9 @@ class _HiddenState extends State<HiddenScreen> {
         ? Directory(vault).listSync().map((e) => e.path).where((p) => nameOf(p) != '.nomedia').toList()
         : <String>[];
     return Scaffold(
-      appBar: AppBar(title: const Text('Hidden')),
+      appBar: AppBar(title: const Text('Treasure')),
       body: ListView(children: [
-        if (list.isEmpty) const ListTile(title: Text('Nothing is hidden')),
+        if (list.isEmpty) const ListTile(title: Text('Your treasure is empty')),
         for (final p in list)
           ListTile(
             leading: fileIcon(p, 48),

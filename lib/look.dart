@@ -17,6 +17,7 @@ const kinds = {
 };
 
 double get selectAlpha => prefs.getDouble('alpha') ?? .35;
+Color get accent => accents[prefs.getInt('color') ?? 0];
 int get mode => prefs.getInt('mode') ?? 0;
 double get radius => prefs.getDouble('radius') ?? 20;
 double get iconSize => prefs.getDouble('icon') ?? 48;

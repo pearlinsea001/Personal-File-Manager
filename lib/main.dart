@@ -9,6 +9,8 @@ import 'extras.dart';
 import 'viewer.dart';
 import 'index.dart';
 import 'look.dart';
+import 'music.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 import 'more.dart';
 import 'screens.dart';
 import 'types.dart';
@@ -71,6 +73,10 @@ Future<void> copyTo(String from, String to, bool Function() stop) async {
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   prefs = await SharedPreferences.getInstance();
+  await JustAudioBackground.init(
+      androidNotificationChannelId: 'com.personal.folderly.music',
+      androidNotificationChannelName: 'Music',
+      androidNotificationOngoing: true);
   await Store.init();
   await FileIndex.init();
   runApp(ValueListenableBuilder(
@@ -178,6 +184,45 @@ class _HomeState extends State<Home> {
     await prefs.setBool('noPass', remove);
     if (!remove && mounted && !await unlock(context) && old != null) await prefs.setString('pass', old);
     if (mounted) setState(() {});
+  }
+
+  static const typeIcons = {
+    'All': Icons.apps, 'Images': Icons.image, 'Videos': Icons.movie, 'Audio': Icons.music_note,
+    'Documents': Icons.description, 'Archives': Icons.folder_zip, 'Apps': Icons.android,
+  };
+
+  Future<String?> drop(List<PopupMenuEntry<String>> items) =>
+      showMenu<String>(context: context, position: const RelativeRect.fromLTRB(1000, 80, 8, 0), items: items);
+
+  Future<void> folderMenu(String a) async {
+    if (a == 'Sort by') {
+      final v = await drop([
+        entry('Name', Icons.sort_by_alpha, sort == 'Name'),
+        entry('Time', Icons.schedule, sort == 'Date'),
+        entry('Size', Icons.data_usage, sort == 'Size'),
+        const PopupMenuDivider(),
+        entry('Ascending', Icons.arrow_upward, !desc),
+        entry('Descending', Icons.arrow_downward, desc),
+      ]);
+      if (v != null) await sortBy(v);
+    } else if (a == 'File type') {
+      final v = await drop([for (final t in typeIcons.entries) entry(t.key, t.value, filter == t.key)]);
+      if (v != null) {
+        filter = v;
+        await load();
+      }
+    } else if (a == 'Search') {
+      final q = await input('Search this folder');
+      if (q == null || q.isEmpty) return;
+      query = q;
+      await run('Searching', () async {});
+    } else if (a == 'New folder') {
+      final n = await input('New folder');
+      if (!valid(n)) return;
+      await run('Creating', () async => Directory(unique('$dir/$n')).create());
+    } else {
+      await analyse();
+    }
   }
 
   Future<void> load() async {
@@ -469,7 +514,7 @@ class _HomeState extends State<Home> {
       selected: selected.contains(p),
       trailing: selected.contains(p)
           ? const Icon(Icons.check_circle)
-          : saved('fav').contains(p) ? const Icon(Icons.star, color: Colors.amber) : null,
+          : saved('fav').contains(p) ? Icon(Icons.star, color: accent) : null,
       onLongPress: () => setState(() => selected.add(p)),
       onTap: () {
         if (selected.isEmpty) {
@@ -487,7 +532,7 @@ class _HomeState extends State<Home> {
         child: Card(
           color: selected.contains(p) ? Theme.of(context).colorScheme.primary.withOpacity(selectAlpha) : null,
           child: Stack(alignment: Alignment.center, children: [
-            if (saved('fav').contains(p)) const Positioned(top: 4, right: 4, child: Icon(Icons.star, color: Colors.amber, size: 20)),
+            if (saved('fav').contains(p)) Positioned(top: 4, right: 4, child: Icon(Icons.star, color: accent, size: 20)),
             Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             fileIcon(p, iconSize + 16),
             const SizedBox(height: 6),
@@ -525,12 +570,17 @@ class _HomeState extends State<Home> {
               Navigator.pop(context);
               Navigator.push(context, MaterialPageRoute(builder: (_) => const StorageScreen()));
             }),
-            ListTile(leading: const Icon(Icons.visibility_off), title: const Text('Hidden'), onTap: () async {
+            ListTile(leading: const Icon(Icons.diamond), title: const Text('Treasure'), onTap: () async {
               Navigator.pop(context);
               if (!await unlock(context) || !mounted) return;
               await Navigator.push(context, MaterialPageRoute(builder: (_) => HiddenScreen(open)));
               load();
             }),
+            if (queue.isNotEmpty)
+              ListTile(leading: const Icon(Icons.music_note), title: const Text('Now playing'), onTap: () {
+                Navigator.pop(context);
+                Navigator.push(context, MaterialPageRoute(builder: (_) => const AudioScreen([], 0)));
+              }),
             const Divider(),
             UserShortcuts((p) {
               Navigator.pop(context);
@@ -597,7 +647,7 @@ class _HomeState extends State<Home> {
           actions: busy != null ? null : [
             if (selected.isNotEmpty)
               IconButton(icon: const Icon(Icons.select_all), tooltip: 'Select all', onPressed: () => setState(() => selected.addAll(items))),
-            if (selected.isEmpty && (tab == 2 || (tab == 0 && !dash && (cat == null || album != null))))
+            if (selected.isEmpty && (tab == 2 || (tab == 0 && !dash && album != null)))
               PopupMenuButton<String>(
                 icon: const Icon(Icons.sort),
                 tooltip: 'Sort by',
@@ -622,7 +672,7 @@ class _HomeState extends State<Home> {
                   }
                   load();
                 },
-                itemBuilder: (_) => const [PopupMenuItem(value: 'albums', child: Text('Albums'))],
+                itemBuilder: (_) => [entry('Albums', Icons.photo_album)],
               ),
             if (selected.isNotEmpty)
               PopupMenuButton<String>(
@@ -639,30 +689,17 @@ class _HomeState extends State<Home> {
                     }[a]!),
                 ],
               )
-            else if (tab == 0 && !dash && cat == null) ...[
+            else if (tab == 0 && !dash && cat == null)
               PopupMenuButton<String>(
-                icon: const Icon(Icons.filter_list),
-                onSelected: (v) {
-                  filter = v;
-                  load();
-                },
+                onSelected: folderMenu,
                 itemBuilder: (_) => [
-                  for (final t in ['All', ...types.keys]) CheckedPopupMenuItem(value: t, checked: filter == t, child: Text(t)),
+                  entry('Sort by', Icons.sort),
+                  entry('File type', Icons.filter_list),
+                  entry('Search', Icons.search),
+                  entry('New folder', Icons.create_new_folder),
+                  entry('Storage use', Icons.pie_chart),
                 ],
               ),
-              IconButton(icon: const Icon(Icons.search), tooltip: 'Search', onPressed: () async {
-                final q = await input('Search this folder');
-                if (q == null || q.isEmpty) return;
-                query = q;
-                await run('Searching', () async {});
-              }),
-              IconButton(icon: const Icon(Icons.create_new_folder), tooltip: 'New folder', onPressed: () async {
-                final n = await input('New folder');
-                if (!valid(n)) return;
-                await run('Creating', () async => Directory(unique('$dir/$n')).create());
-              }),
-              IconButton(icon: const Icon(Icons.pie_chart), tooltip: 'Storage use', onPressed: analyse),
-            ],
           ],
         ),
         body: busy != null

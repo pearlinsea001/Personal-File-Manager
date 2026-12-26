@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,8 @@ import 'package:video_player/video_player.dart';
 import 'db.dart';
 import 'extras.dart';
 import 'index.dart';
+import 'look.dart';
+import 'music.dart';
 import 'main.dart';
 import 'types.dart';
 
@@ -31,7 +34,8 @@ class _ViewerState extends State<MediaViewer> {
   late final files = [...widget.files];
   late int i = widget.start;
   late final pages = PageController(initialPage: widget.start);
-  bool bars = true, zoomed = false;
+  late final chrome = ValueNotifier(typeOf(widget.files[widget.start]) == 'Videos');
+  bool zoomed = false;
   int version = 0;
 
   void say(Object m) {
@@ -142,6 +146,24 @@ class _ViewerState extends State<MediaViewer> {
         ));
   }
 
+  PopupMenuItem<String> item(String label, IconData icon) => PopupMenuItem(
+      value: label, height: 38, child: Row(children: [Icon(icon, size: 18), const SizedBox(width: 10), Text(label)]));
+
+  Future<void> choose(String a, String p) async {
+    if (a == 'Share') await share([p]);
+    if (a == 'Edit') await edit(p);
+    if (a == 'Details') details(p);
+    if (a == 'Delete') await delete(p);
+    if (a == 'Hide') {
+      try {
+        await hide(p);
+        drop(p);
+      } catch (e) {
+        say(e);
+      }
+    }
+  }
+
   Widget button(IconData icon, String label, VoidCallback tap) =>
       TextButton(onPressed: tap, child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(icon), Text(label)]));
 
@@ -149,45 +171,75 @@ class _ViewerState extends State<MediaViewer> {
   Widget build(BuildContext context) {
     if (files.isEmpty) return const Scaffold();
     final p = files[i];
+    final video = typeOf(p) == 'Videos';
+    final own = !p.startsWith(vault);
     final fav = Store.list('fav').contains(p);
-    return Scaffold(
-      appBar: !bars ? null : AppBar(title: Text(nameOf(p), style: const TextStyle(fontSize: 16)), actions: [
-        IconButton(icon: Icon(fav ? Icons.star : Icons.star_border), onPressed: () async {
-          fav ? await Store.remove('fav', p) : await Store.add('fav', p);
-          setState(() {});
-        }),
-        if (!p.startsWith(vault))
-          PopupMenuButton<String>(
-            onSelected: (_) async {
-              try {
-                await hide(p);
-                drop(p);
-              } catch (e) {
-                say(e);
-              }
-            },
-            itemBuilder: (_) => const [PopupMenuItem(value: 'hide', child: Text('Hide'))],
+    return ValueListenableBuilder<bool>(
+      valueListenable: chrome,
+      builder: (_, shown, __) => Scaffold(
+        backgroundColor: Colors.black,
+        extendBodyBehindAppBar: true,
+        extendBody: true,
+        appBar: PreferredSize(
+          preferredSize: const Size.fromHeight(kToolbarHeight),
+          child: IgnorePointer(
+            ignoring: !shown,
+            child: AnimatedOpacity(
+              opacity: shown ? 1 : 0,
+              duration: const Duration(milliseconds: 250),
+              child: AppBar(
+                backgroundColor: Colors.black54,
+                foregroundColor: Colors.white,
+                title: Text(nameOf(p), style: const TextStyle(fontSize: 16, color: Colors.white)),
+                actions: [
+                  IconButton(icon: Icon(fav ? Icons.star : Icons.star_border, color: fav ? accent : Colors.white), onPressed: () async {
+                    fav ? await Store.remove('fav', p) : await Store.add('fav', p);
+                    setState(() {});
+                  }),
+                  if (own || video)
+                    PopupMenuButton<String>(
+                      onSelected: (a) => choose(a, p),
+                      itemBuilder: (_) => [
+                        if (video) item('Share', Icons.share),
+                        if (video && own) item('Edit', Icons.edit),
+                        if (video) item('Details', Icons.info_outline),
+                        if (video && own) item('Delete', Icons.delete_outline),
+                        if (own) item('Hide', Icons.visibility_off),
+                      ],
+                    ),
+                ],
+              ),
+            ),
           ),
-      ]),
-      body: GestureDetector(
-        onTap: () => setState(() => bars = !bars),
-        child: PageView.builder(
-          controller: pages,
-          physics: zoomed ? const NeverScrollableScrollPhysics() : null,
-          itemCount: files.length,
-          onPageChanged: (n) => setState(() => i = n),
-          itemBuilder: (_, n) => typeOf(files[n]) == 'Videos'
-              ? Player(files[n], key: ValueKey(files[n]))
-              : Zoom(files[n], (z) => setState(() => zoomed = z), key: ValueKey('${files[n]}$version')),
         ),
-      ),
-      bottomNavigationBar: !bars ? null : SafeArea(
-        child: Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
-          button(Icons.share, 'Share', () => share([p])),
-          if (!p.startsWith(vault)) button(Icons.edit, 'Edit', () => edit(p)),
-          button(Icons.info_outline, 'Details', () => details(p)),
-          if (!p.startsWith(vault)) button(Icons.delete_outline, 'Delete', () => delete(p)),
-        ]),
+        body: PageView.builder(
+          controller: pages,
+          // Photos scroll only while the options are away.
+          physics: zoomed || (shown && !video) ? const NeverScrollableScrollPhysics() : null,
+          itemCount: files.length,
+          onPageChanged: (n) {
+            chrome.value = typeOf(files[n]) == 'Videos';
+            setState(() => i = n);
+          },
+          itemBuilder: (_, n) => typeOf(files[n]) == 'Videos'
+              ? Player(files[n], chrome, key: ValueKey('${files[n]}$version'))
+              : GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => chrome.value = !chrome.value,
+                  child: Zoom(files[n], (z) => setState(() => zoomed = z), key: ValueKey('${files[n]}$version')),
+                ),
+        ),
+        bottomNavigationBar: !shown || video ? null : Container(
+          color: Colors.black54,
+          child: SafeArea(
+            child: Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+              button(Icons.share, 'Share', () => share([p])),
+              if (own) button(Icons.edit, 'Edit', () => edit(p)),
+              button(Icons.info_outline, 'Details', () => details(p)),
+              if (own) button(Icons.delete_outline, 'Delete', () => delete(p)),
+            ]),
+          ),
+        ),
       ),
     );
   }
@@ -220,34 +272,66 @@ class _ZoomState extends State<Zoom> {
 
 class Player extends StatefulWidget {
   final String path;
-  final bool audio;
-  const Player(this.path, {super.key, this.audio = false});
+  final ValueNotifier<bool> chrome;
+  const Player(this.path, this.chrome, {super.key});
   @override
   State<Player> createState() => _PlayerState();
 }
 
 class _PlayerState extends State<Player> {
   late final v = VideoPlayerController.file(File(widget.path));
-  late bool soundOnly = widget.audio;
-  bool panel = false, wide = false;
-  double light = .5;
-  String? error;
+  bool soundOnly = false, wide = false;
+  double volume = .5, light = .5;
+  String? slider, error;
+  Timer? hideBars, hideSlider;
 
   @override
   void initState() {
     super.initState();
+    music.pause();
     v.addListener(() {
       if (mounted) setState(() {});
     });
-    v.initialize().then((_) {
-      if (widget.audio) v.play();
-    }).catchError((_) {
+    v.initialize().then((_) => poke()).catchError((_) {
       error = 'This file cannot be played';
     });
+    native.invokeMethod<double>('volume').then((x) => volume = x ?? .5);
+  }
+
+  /// Shows the controls, then fades them after 3 quiet seconds.
+  void poke() {
+    if (!mounted) return;
+    widget.chrome.value = true;
+    hideBars?.cancel();
+    hideBars = Timer(const Duration(seconds: 3), () {
+      if (mounted) widget.chrome.value = false;
+    });
+  }
+
+  void showSlider(String which) {
+    setState(() => slider = which);
+    hideSlider?.cancel();
+    hideSlider = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => slider = null);
+    });
+  }
+
+  void change(String which, double x) {
+    final value = x.clamp(0.0, 1.0).toDouble();
+    if (which == 'volume') {
+      volume = value;
+      native.invokeMethod('volume', {'value': value});
+    } else {
+      light = value;
+      native.invokeMethod('brightness', {'value': value < .02 ? .02 : value});
+    }
+    showSlider(which);
   }
 
   @override
   void dispose() {
+    hideBars?.cancel();
+    hideSlider?.cancel();
     v.dispose();
     if (wide) SystemChrome.setPreferredOrientations([]);
     native.invokeMethod('brightness', {'value': -1.0});
@@ -256,87 +340,93 @@ class _PlayerState extends State<Player> {
 
   String time(Duration d) => '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
 
-  Widget bar(IconData icon, double value, void Function(double) set) => Column(children: [
-        Expanded(child: RotatedBox(quarterTurns: 3, child: Slider(value: value, onChanged: set))),
-        Icon(icon),
-      ]);
+  Widget white(IconData icon, VoidCallback tap, [double size = 26]) => IconButton(
+      color: Colors.white, iconSize: size, icon: Icon(icon), onPressed: () {
+        poke();
+        tap();
+      });
 
   @override
   Widget build(BuildContext context) {
-    if (error != null) return Center(child: Text(error!));
+    if (error != null) return Center(child: Text(error!, style: const TextStyle(color: Colors.white)));
     if (!v.value.isInitialized) return const Center(child: CircularProgressIndicator());
-    return Column(children: [
-      Expanded(
-        child: Stack(children: [
-          Center(
-            child: soundOnly
-                ? Column(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.music_note_rounded, size: 120, color: Theme.of(context).colorScheme.primary),
-                    Padding(padding: const EdgeInsets.all(16), child: Text(nameOf(widget.path), textAlign: TextAlign.center)),
-                  ])
-                : AspectRatio(aspectRatio: v.value.aspectRatio, child: VideoPlayer(v)),
+    final shown = widget.chrome.value;
+    final width = MediaQuery.of(context).size.width;
+    var right = true;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: poke,
+      onVerticalDragStart: (d) => right = d.globalPosition.dx > width / 2,
+      onVerticalDragUpdate: (d) {
+        final which = right ? 'volume' : 'light';
+        change(which, (right ? volume : light) - d.delta.dy / 250);
+      },
+      child: Stack(children: [
+        Center(
+          child: soundOnly
+              ? const Icon(Icons.headphones, size: 120, color: Colors.white)
+              : AspectRatio(aspectRatio: v.value.aspectRatio, child: VideoPlayer(v)),
+        ),
+        for (final which in ['light', 'volume'])
+          Positioned(
+            left: which == 'light' ? 8 : null,
+            right: which == 'volume' ? 8 : null,
+            top: 90,
+            bottom: 150,
+            child: IgnorePointer(
+              ignoring: slider != which,
+              child: AnimatedOpacity(
+                opacity: slider == which ? 1 : 0,
+                duration: const Duration(milliseconds: 250),
+                child: Column(children: [
+                  Expanded(child: RotatedBox(quarterTurns: 3, child: Slider(value: which == 'volume' ? volume : light, onChanged: (x) => change(which, x)))),
+                  Icon(which == 'volume' ? Icons.volume_up : Icons.brightness_6, color: Colors.white),
+                ]),
+              ),
+            ),
           ),
-          if (panel)
-            Positioned(right: 8, top: 16, bottom: 16, child: Row(children: [
-              bar(Icons.volume_up, v.value.volume, v.setVolume),
-              if (!widget.audio)
-                bar(Icons.brightness_6, light, (x) {
-                  setState(() => light = x);
-                  native.invokeMethod('brightness', {'value': x < .02 ? .02 : x});
-                }),
-            ])),
-        ]),
-      ),
-      VideoProgressIndicator(v, allowScrubbing: true, padding: const EdgeInsets.all(12)),
-      Text('${time(v.value.position)} / ${time(v.value.duration)}'),
-      Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-        IconButton(iconSize: 36, icon: Icon(v.value.isPlaying ? Icons.pause_circle : Icons.play_circle), onPressed: () => v.value.isPlaying ? v.pause() : v.play()),
-        IconButton(icon: const Icon(Icons.volume_up), onPressed: () => setState(() => panel = !panel)),
-        if (!widget.audio) ...[
-          IconButton(icon: const Icon(Icons.brightness_6), onPressed: () => setState(() => panel = !panel)),
-          IconButton(icon: const Icon(Icons.screen_rotation), onPressed: () {
-            wide = !wide;
-            SystemChrome.setPreferredOrientations([wide ? DeviceOrientation.landscapeLeft : DeviceOrientation.portraitUp]);
-          }),
-          IconButton(icon: Icon(soundOnly ? Icons.videocam : Icons.headphones), tooltip: 'Play as audio', onPressed: () => setState(() => soundOnly = !soundOnly)),
-        ],
-        PopupMenuButton<double>(
-          icon: const Icon(Icons.speed),
-          onSelected: v.setPlaybackSpeed,
-          itemBuilder: (_) => [for (final s in [0.5, 1.0, 1.5, 2.0]) PopupMenuItem(value: s, child: Text('${s}x'))],
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: IgnorePointer(
+            ignoring: !shown,
+            child: AnimatedOpacity(
+              opacity: shown ? 1 : 0,
+              duration: const Duration(milliseconds: 250),
+              child: Container(
+                color: Colors.black54,
+                child: SafeArea(
+                  top: false,
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Listener(onPointerDown: (_) => poke(), child: VideoProgressIndicator(v, allowScrubbing: true, padding: const EdgeInsets.all(12))),
+                    Text('${time(v.value.position)} / ${time(v.value.duration)}', style: const TextStyle(color: Colors.white)),
+                    Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                      white(v.value.isPlaying ? Icons.pause_circle : Icons.play_circle, () => v.value.isPlaying ? v.pause() : v.play(), 40),
+                      white(Icons.brightness_6, () => showSlider('light')),
+                      white(Icons.volume_up, () => showSlider('volume')),
+                      white(Icons.screen_rotation, () {
+                        wide = !wide;
+                        SystemChrome.setPreferredOrientations([wide ? DeviceOrientation.landscapeLeft : DeviceOrientation.portraitUp]);
+                      }),
+                      white(soundOnly ? Icons.videocam : Icons.headphones, () => setState(() => soundOnly = !soundOnly)),
+                      PopupMenuButton<double>(
+                        icon: const Icon(Icons.speed, color: Colors.white),
+                        onOpened: poke,
+                        onSelected: v.setPlaybackSpeed,
+                        itemBuilder: (_) => [
+                          for (final x in [0.5, 1.0, 1.5, 2.0])
+                            PopupMenuItem(value: x, height: 38, child: Row(children: [const Icon(Icons.speed, size: 18), const SizedBox(width: 10), Text('${x}x')])),
+                        ],
+                      ),
+                    ]),
+                  ]),
+                ),
+              ),
+            ),
+          ),
         ),
       ]),
-    ]);
-  }
-}
-
-class AudioScreen extends StatefulWidget {
-  final List<String> files;
-  final int start;
-  const AudioScreen(this.files, this.start, {super.key});
-  @override
-  State<AudioScreen> createState() => _AudioState();
-}
-
-class _AudioState extends State<AudioScreen> {
-  late int i = widget.start;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.files[i];
-    return Scaffold(
-      appBar: AppBar(title: const Text('Audio'), actions: [
-        IconButton(icon: const Icon(Icons.share), onPressed: () => share([p])),
-      ]),
-      body: SafeArea(
-        child: Column(children: [
-          Expanded(child: Player(p, audio: true, key: ValueKey(p))),
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            IconButton(iconSize: 36, icon: const Icon(Icons.skip_previous), onPressed: i > 0 ? () => setState(() => i--) : null),
-            IconButton(iconSize: 36, icon: const Icon(Icons.skip_next), onPressed: i < widget.files.length - 1 ? () => setState(() => i++) : null),
-          ]),
-        ]),
-      ),
     );
   }
 }

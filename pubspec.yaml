@@ -14,6 +14,8 @@ dependencies:
   crypto: ^3.0.0
   share_plus: ^12.0.0
   video_player: ^2.9.0
+  just_audio: ^0.10.0
+  just_audio_background: ^0.0.1-beta.17
   pro_image_editor: ^14.21.1
   pro_video_editor: 2.67.0
 dev_dependencies:
