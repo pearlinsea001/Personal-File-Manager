@@ -16,6 +16,7 @@ const kinds = {
   'Apps': (Icons.android_rounded, Color(0xFF30A46C)),
 };
 
+double get selectAlpha => prefs.getDouble('alpha') ?? .35;
 int get mode => prefs.getInt('mode') ?? 0;
 double get radius => prefs.getDouble('radius') ?? 20;
 double get iconSize => prefs.getDouble('icon') ?? 48;
@@ -30,7 +31,7 @@ ThemeData themeFor(Brightness b) {
     appBarTheme: AppBarTheme(backgroundColor: c.surface, scrolledUnderElevation: 0,
         titleTextStyle: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: c.onSurface)),
     cardTheme: CardThemeData(elevation: 0, color: c.surfaceContainerHigh, shape: shape),
-    listTileTheme: ListTileThemeData(shape: shape, selectedTileColor: c.primaryContainer),
+    listTileTheme: ListTileThemeData(shape: shape, selectedTileColor: c.primary.withOpacity(selectAlpha)),
     navigationBarTheme: NavigationBarThemeData(height: 68, backgroundColor: c.surfaceContainer),
   );
 }
@@ -147,6 +148,10 @@ class Appearance extends StatelessWidget {
             ]),
             const Text('Corner roundness'),
             Slider(value: radius, max: 32, onChanged: (v) => set(prefs.setDouble('radius', v))),
+            const Text('Selection transparency'),
+            Slider(value: selectAlpha, min: .1, max: .8, onChanged: (v) => set(prefs.setDouble('alpha', v))),
+            const Text('Text size'),
+            Slider(value: prefs.getDouble('text') ?? 1, min: .85, max: 1.3, onChanged: (v) => set(prefs.setDouble('text', v))),
             const Text('Icon size'),
             Slider(value: iconSize, min: 36, max: 64, onChanged: (v) => set(prefs.setDouble('icon', v))),
           ]),

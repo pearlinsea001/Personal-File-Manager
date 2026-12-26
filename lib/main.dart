@@ -5,6 +5,8 @@ import 'package:open_filex/open_filex.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'db.dart';
+import 'extras.dart';
+import 'viewer.dart';
 import 'index.dart';
 import 'look.dart';
 import 'more.dart';
@@ -47,6 +49,7 @@ Stream<FileSystemEntity> walk(String dir) async* {
     return;
   }
   for (final e in items) {
+    if (e.path == vault) continue;
     yield e;
     if (e is Directory) yield* walk(e.path);
   }
@@ -79,6 +82,8 @@ void main() async {
       theme: themeFor(Brightness.light),
       darkTheme: themeFor(Brightness.dark),
       themeMode: mode == 0 ? ThemeMode.system : mode == 1 ? ThemeMode.light : ThemeMode.dark,
+      builder: (c, child) => MediaQuery(
+          data: MediaQuery.of(c).copyWith(textScaler: TextScaler.linear(prefs.getDouble('text') ?? 1)), child: child!),
       home: const Home(),
     ),
   ));
@@ -150,7 +155,7 @@ class _HomeState extends State<Home> {
         final src = q == null ? Directory(dir).list() : walk(dir);
         await for (final e in src) {
           final n = nameOf(e.path);
-          if ((hidden || !n.startsWith('.')) && (q == null || n.toLowerCase().contains(q)) &&
+          if (e.path != vault && (hidden || !n.startsWith('.')) && (q == null || n.toLowerCase().contains(q)) &&
               (filter == 'All' || (q == null && e is Directory) || (e is File && typeOf(n) == filter))) found.add(e.path);
         }
         final stats = {for (final p in found) p: FileStat.statSync(p)};
@@ -247,6 +252,20 @@ class _HomeState extends State<Home> {
         query = null;
       });
       await load();
+    } else if (a == 'Share') {
+      final files = paths.where((p) => FileSystemEntity.isFileSync(p)).toList();
+      if (files.isEmpty) return say('Select files to share');
+      await share(files);
+    } else if (a == 'Hide') {
+      await run('Hiding', () async {
+        for (final p in paths) {
+          await hide(p);
+        }
+      });
+    } else if (a == 'Merge videos') {
+      await run('Merging', () async {
+        await merge(paths);
+      });
     } else if (a == 'Rename') {
       final old = paths.first;
       final n = await input('Rename', nameOf(old));
@@ -276,8 +295,9 @@ class _HomeState extends State<Home> {
         }
       });
     } else if (a == 'Favorite') {
+      final all = paths.every(saved('fav').contains);
       for (final p in paths) {
-        saved('fav').contains(p) ? await Store.remove('fav', p) : await Store.add('fav', p);
+        all ? await Store.remove('fav', p) : await Store.add('fav', p);
       }
       await run('Saving', () async {});
     } else if (a == 'Zip') {
@@ -325,6 +345,12 @@ class _HomeState extends State<Home> {
       return load();
     }
     if (!mounted) return;
+    if (isMedia(p)) {
+      var media = items.where((x) => isMedia(x) && exists(x)).toList();
+      if (!media.contains(p)) media = [p];
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(media, media.indexOf(p))));
+      return load();
+    }
     final ext = p.split('.').last.toLowerCase();
     Widget? view;
     if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].contains(ext)) {
@@ -397,7 +423,9 @@ class _HomeState extends State<Home> {
       title: Text(nameOf(p), maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: Text(folder ? 'Folder' : sizeText(s.size)),
       selected: selected.contains(p),
-      trailing: selected.contains(p) ? const Icon(Icons.check_circle) : null,
+      trailing: selected.contains(p)
+          ? const Icon(Icons.check_circle)
+          : saved('fav').contains(p) ? const Icon(Icons.star, color: Colors.amber) : null,
       onLongPress: () => setState(() => selected.add(p)),
       onTap: () {
         if (selected.isEmpty) {
@@ -413,11 +441,14 @@ class _HomeState extends State<Home> {
         onTap: () => selected.isEmpty ? open(p) : setState(() => selected.remove(p) || selected.add(p)),
         onLongPress: () => setState(() => selected.add(p)),
         child: Card(
-          color: selected.contains(p) ? Theme.of(context).colorScheme.primaryContainer : null,
-          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          color: selected.contains(p) ? Theme.of(context).colorScheme.primary.withOpacity(selectAlpha) : null,
+          child: Stack(alignment: Alignment.center, children: [
+            if (saved('fav').contains(p)) const Positioned(top: 4, right: 4, child: Icon(Icons.star, color: Colors.amber, size: 20)),
+            Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             fileIcon(p, iconSize + 16),
             const SizedBox(height: 6),
             Text(nameOf(p), maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis),
+          ]),
           ]),
         ),
       );
@@ -446,6 +477,12 @@ class _HomeState extends State<Home> {
               Navigator.pop(context);
               Navigator.push(context, MaterialPageRoute(builder: (_) => const StorageScreen()));
             }),
+            ListTile(leading: const Icon(Icons.visibility_off), title: const Text('Hidden'), onTap: () async {
+              Navigator.pop(context);
+              if (!await unlock(context) || !mounted) return;
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => HiddenScreen(open)));
+              load();
+            }),
             const Divider(),
             UserShortcuts((p) {
               Navigator.pop(context);
@@ -470,7 +507,7 @@ class _HomeState extends State<Home> {
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(children: [
-            Wrap(spacing: 8, children: [
+            if (tab == 1) Wrap(spacing: 8, children: [
               for (final d in [1, 3, 7, 30])
                 ChoiceChip(label: Text(d == 1 ? '1 day' : '$d days'), selected: days == d, onSelected: (_) {
                   setState(() {
@@ -485,7 +522,7 @@ class _HomeState extends State<Home> {
               for (final t in [...types.keys, 'Other'])
                 FolderTile(t, groups[t]?.first ?? root, groups[t]?.length ?? 0, () => setState(() => recentType = recentType == t ? null : t), active: recentType == t),
             ]),
-            if (list.isEmpty) const ListTile(title: Text('Nothing added in this period')),
+            if (list.isEmpty) const ListTile(title: Text('Nothing here')),
           ]),
         ),
       ),
@@ -511,10 +548,27 @@ class _HomeState extends State<Home> {
               : cat != null ? (album == null ? cat! : nameOf(album!)) : query != null ? 'Search: $query' : dash ? 'Folderly' : dir == root ? 'Internal storage' : nameOf(dir)),
           actions: busy != null ? null : [
             if (selected.isNotEmpty)
+              IconButton(icon: const Icon(Icons.select_all), tooltip: 'Select all', onPressed: () => setState(() => selected.addAll(items))),
+            if (cat != null && selected.isEmpty)
               PopupMenuButton<String>(
-                onSelected: action,
+                onSelected: (_) async {
+                  if (!await unlock(context) || !mounted) return;
+                  final p = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const AlbumsScreen()));
+                  if (p != null) {
+                    dir = album = p;
+                    items = [];
+                  }
+                  load();
+                },
+                itemBuilder: (_) => const [PopupMenuItem(value: 'albums', child: Text('Albums'))],
+              ),
+            if (selected.isNotEmpty)
+              PopupMenuButton<String>(
+                onSelected: (a) => action(a == 'Unfavorite' ? 'Favorite' : a),
                 itemBuilder: (_) => [
-                  for (final a in ['Copy', 'Move', if (selected.length == 1) 'Rename', 'Delete', 'Favorite',
+                  for (final a in ['Share', 'Copy', 'Move', if (selected.length == 1) 'Rename', 'Delete', 'Hide',
+                      selected.every(saved('fav').contains) ? 'Unfavorite' : 'Favorite',
+                      if (selected.length > 1 && selected.every((p) => typeOf(p) == 'Videos')) 'Merge videos',
                       if (tab == 0) 'Zip', if (tab == 0 && selected.length == 1) 'Unzip'])
                     PopupMenuItem(value: a, child: Text(a)),
                 ],
@@ -595,16 +649,30 @@ class _HomeState extends State<Home> {
                           )
                         : loading && cat != null && (album == null ? albums.isEmpty : items.isEmpty)
                             ? const Center(child: CircularProgressIndicator())
-                        : tab == 1
+                        : tab == 1 || tab == 2
                             ? RefreshIndicator(onRefresh: load, child: recentView())
                             : tab == 0 && cat != null && album == null
                                 ? RefreshIndicator(onRefresh: deepScan, child: GridView.extent(maxCrossAxisExtent: 180, padding: const EdgeInsets.all(12), children: [
-                                    for (final a in albums.entries)
-                                      FolderTile(nameOf(a.key), a.value.first, a.value.length, () {
-                                        dir = album = a.key;
-                                        items = [];
-                                        load();
-                                      }),
+                                    for (final a in albums.entries.where((a) => !(prefs.getStringList('hiddenAlbums') ?? []).contains(a.key)))
+                                      GestureDetector(
+                                        onLongPress: () async {
+                                          final ok = await showDialog<bool>(context: context, builder: (x) => AlertDialog(
+                                                title: Text('Hide album "${nameOf(a.key)}" from categories?'),
+                                                actions: [
+                                                  TextButton(onPressed: () => Navigator.pop(x, false), child: const Text('Cancel')),
+                                                  FilledButton(onPressed: () => Navigator.pop(x, true), child: const Text('Hide')),
+                                                ],
+                                              ));
+                                          if (ok != true) return;
+                                          await prefs.setStringList('hiddenAlbums', [...?prefs.getStringList('hiddenAlbums'), a.key]);
+                                          setState(() {});
+                                        },
+                                        child: FolderTile(nameOf(a.key), a.value.first, a.value.length, () {
+                                          dir = album = a.key;
+                                          items = [];
+                                          load();
+                                        }),
+                                      ),
                                   ]))
                                 : RefreshIndicator(
                         onRefresh: () async {
@@ -625,8 +693,9 @@ class _HomeState extends State<Home> {
             : null,
         bottomNavigationBar: NavigationBar(
           selectedIndex: tab,
-          onDestinationSelected: (i) {
+          onDestinationSelected: (i) async {
             if (busy != null) return;
+            if (i == 3 && tab != 3 && !await unlock(context)) return;
             setState(() {
               tab = i;
               dash = true;

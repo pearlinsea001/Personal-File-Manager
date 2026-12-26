@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:isolate';
 import 'package:sqflite/sqflite.dart';
+import 'extras.dart';
 import 'main.dart';
 import 'more.dart';
 import 'screens.dart';
@@ -40,7 +41,7 @@ class FileIndex {
   static Map<String, List<String>> albums(String type, bool hidden) {
     final out = <String, List<String>>{};
     for (final p in paths) {
-      if (typeOf(p) == type && (hidden || !p.contains('/.'))) {
+      if (typeOf(p) == type && !p.startsWith('$vault/') && (hidden || !p.contains('/.'))) {
         (out[p.substring(0, p.lastIndexOf('/'))] ??= []).add(p);
       }
     }
