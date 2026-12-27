@@ -40,6 +40,20 @@ class MainActivity : AudioServiceActivity() {
                 result.success((now / 255.0).coerceIn(0.0, 1.0))
                 return@setMethodCallHandler
             }
+            if (call.method in listOf("frame", "info", "durations")) {
+                val path = call.argument<String>("path")!!
+                pool.execute {
+                    val value: Any? = try {
+                        when (call.method) {
+                            "frame" -> frame(path, call.argument<Int>("ms")!!.toLong(), call.argument<Int>("width")!!)
+                            "info" -> info(path)
+                            else -> durations()
+                        }
+                    } catch (e: Exception) { null }
+                    runOnUiThread { result.success(value) }
+                }
+                return@setMethodCallHandler
+            }
             if (call.method == "scan") {
                 val list = call.argument<List<String>>("paths")!!
                 if (list.isNotEmpty()) android.media.MediaScannerConnection.scanFile(this, list.toTypedArray(), null, null)
@@ -159,6 +173,64 @@ class MainActivity : AudioServiceActivity() {
         bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out)
         bitmap.recycle()
         return out.toByteArray()
+    }
+
+    private fun frame(path: String, ms: Long, width: Int): ByteArray? {
+        val m = android.media.MediaMetadataRetriever()
+        try {
+            m.setDataSource(path)
+            var b = m.getFrameAtTime(ms * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: return null
+            if (width > 0) b = Bitmap.createScaledBitmap(b, width, width * b.height / b.width, true)
+            val out = ByteArrayOutputStream()
+            b.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            return out.toByteArray()
+        } finally {
+            m.release()
+        }
+    }
+
+    private fun durations(): Map<String, Int> {
+        val out = HashMap<String, Int>()
+        contentResolver.query(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            arrayOf("_data", "duration"), null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                val path = c.getString(0) ?: continue
+                if (!c.isNull(1)) out[path] = c.getInt(1)
+            }
+        }
+        return out
+    }
+
+    private fun info(path: String): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        val ext = path.substringAfterLast('.').lowercase()
+        android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let { out["MIME type"] = it }
+        if (ext in listOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic")) {
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(path, o)
+            out["Dimensions"] = "${o.outWidth} x ${o.outHeight}"
+            val x = android.media.ExifInterface(path)
+            for ((tag, label) in listOf("DateTime" to "Taken", "Make" to "Camera maker", "Model" to "Camera model",
+                "FNumber" to "Aperture", "ExposureTime" to "Exposure (s)", "ISOSpeedRatings" to "ISO",
+                "FocalLength" to "Focal length", "Flash" to "Flash", "Orientation" to "Orientation", "Software" to "Software")) {
+                x.getAttribute(tag)?.let { out[label] = it }
+            }
+            val gps = FloatArray(2)
+            if (x.getLatLong(gps)) out["GPS"] = "${gps[0]}, ${gps[1]}"
+            return out
+        }
+        val m = android.media.MediaMetadataRetriever()
+        try {
+            m.setDataSource(path)
+            for ((key, label) in listOf(9 to "Duration (ms)", 18 to "Width", 19 to "Height", 24 to "Rotation",
+                20 to "Bit rate", 25 to "Frame rate", 7 to "Title", 2 to "Artist", 1 to "Album", 6 to "Genre", 5 to "Date")) {
+                m.extractMetadata(key)?.let { out[label] = it }
+            }
+        } catch (e: Exception) {
+        } finally {
+            m.release()
+        }
+        return out
     }
 
     private fun <T> pdf(path: String, use: (PdfRenderer) -> T): T =

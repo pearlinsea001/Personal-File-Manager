@@ -8,6 +8,7 @@ import 'package:pro_video_editor/pro_video_editor.dart' as pv;
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 import 'bars.dart';
+import 'tools.dart';
 import 'db.dart';
 import 'video_edit.dart';
 import 'extras.dart';
@@ -66,19 +67,28 @@ class _ViewerState extends State<MediaViewer> {
       return;
     }
     final ext = p.split('.').last.toLowerCase();
-    final png = ext == 'png' || ext == 'webp';
+    var png = ext == 'png' || ext == 'webp';
+    final how = await showModalBottomSheet<String>(
+      context: context,
+      builder: (x) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final (icon, label) in [(Icons.tune, 'Crop, adjust and draw'), (Icons.text_fields, 'Add text')])
+          ListTile(leading: Icon(icon), title: Text(label), onTap: () => Navigator.pop(x, label)),
+      ])),
+    );
+    if (how == null || !mounted) return;
     Uint8List? result;
-    await Navigator.push(context, MaterialPageRoute(builder: (x) => MediaQuery(
+    if (how == 'Add text') {
+      result = await Navigator.push<Uint8List>(context, MaterialPageRoute(builder: (_) => TextAdd(p)));
+      png = true;
+    } else {
+      await Navigator.push(context, MaterialPageRoute(builder: (x) => MediaQuery(
         data: MediaQuery.of(x).copyWith(textScaler: TextScaler.noScaling),
         child: Theme(data: ThemeData.dark(), child: ProImageEditor.file(
           File(p),
           configs: ProImageEditorConfigs(
-            textEditor: const TextEditorConfigs(
-              initialBackgroundColorMode: LayerBackgroundMode.onlyColor,
-            ),
             mainEditor: const MainEditorConfigs(icons: MainEditorIcons(doneIcon: Icons.save), tools: [
               SubEditorMode.cropRotate, SubEditorMode.tune, SubEditorMode.paint,
-              SubEditorMode.text, SubEditorMode.blur, SubEditorMode.emoji,
+              SubEditorMode.blur, SubEditorMode.emoji,
             ]),
             imageGeneration: ImageGenerationConfigs(
               outputFormat: png ? OutputFormat.png : OutputFormat.jpg,
@@ -93,6 +103,7 @@ class _ViewerState extends State<MediaViewer> {
             onCloseEditor: (_) => Navigator.pop(x),
           ),
         )))));
+    }
     if (result == null || !mounted) return;
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -108,7 +119,7 @@ class _ViewerState extends State<MediaViewer> {
     if (choice == null || choice == 'Discard') return;
     final copy = choice == 'Save as copy';
     final type = png ? 'png' : 'jpg';
-    final same = ['jpg', 'jpeg', 'png'].contains(ext);
+    final same = png ? ext == 'png' : ['jpg', 'jpeg'].contains(ext);
     final out = copy ? unique('${stem(p)}_edited.$type') : same ? p : unique('${stem(p)}.$type');
     try {
       // Write fully first, so a failure never damages the original.
@@ -151,13 +162,7 @@ class _ViewerState extends State<MediaViewer> {
     }
   }
 
-  void details(String p) {
-    final s = File(p).statSync();
-    showModalBottomSheet(context: context, builder: (_) => Padding(
-          padding: const EdgeInsets.all(20),
-          child: SelectableText('${nameOf(p)}\n\n${sizeText(s.size)}\nModified ${s.modified}\n\n$p'),
-        ));
-  }
+  void details(String p) => showDetails(context, p);
 
   PopupMenuItem<String> item(String label, IconData icon) => PopupMenuItem(
       value: label, height: 38, child: Row(children: [Icon(icon, size: 18), const SizedBox(width: 10), Text(label)]));

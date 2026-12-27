@@ -6,7 +6,11 @@ import 'screens.dart';
 import 'types.dart';
 
 final look = ValueNotifier(0);
-const accents = [Color(0xFF5B5BD6), Color(0xFF0A84FF), Color(0xFF00A88F), Color(0xFFE5484D), Color(0xFFF76B15), Color(0xFFD6409F)];
+const accents = [
+  Color(0xFF5B5BD6), Color(0xFF0A84FF), Color(0xFF00A88F), Color(0xFFE5484D), Color(0xFFF76B15), Color(0xFFD6409F),
+  Color(0xFF8E4EC6), Color(0xFF30A46C), Color(0xFFFFB224), Color(0xFF00A2C7), Color(0xFF978365), Color(0xFF64748B),
+];
+Color shade(int i, bool soft) => soft ? Color.lerp(accents[i], Colors.white, .45)! : accents[i];
 const kinds = {
   'Images': (Icons.image_rounded, Color(0xFF8E4EC6)),
   'Videos': (Icons.play_circle_rounded, Color(0xFFE5484D)),
@@ -17,13 +21,14 @@ const kinds = {
 };
 
 double get selectAlpha => prefs.getDouble('alpha') ?? .35;
-Color get accent => accents[prefs.getInt('color') ?? 0];
+Color get accent => shade(prefs.getInt('color') ?? 0, prefs.getBool('soft') ?? false);
 int get mode => prefs.getInt('mode') ?? 0;
 double get radius => prefs.getDouble('radius') ?? 20;
 double get iconSize => prefs.getDouble('icon') ?? 48;
 
 ThemeData themeFor(Brightness b) {
-  var c = ColorScheme.fromSeed(seedColor: accents[prefs.getInt('color') ?? 0], brightness: b);
+  var c = ColorScheme.fromSeed(seedColor: accent, brightness: b);
+  c = c.copyWith(primary: accent, onPrimary: accent.computeLuminance() > .4 ? Colors.black : Colors.white);
   if (mode == 3 && b == Brightness.dark) c = c.copyWith(surface: Colors.black);
   final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
   return ThemeData(
@@ -41,7 +46,7 @@ Widget fileIcon(String p, double size) {
   final folder = FileSystemEntity.isDirectorySync(p);
   final t = typeOf(p);
   final (icon, col) = folder
-      ? (Icons.folder_rounded, accents[prefs.getInt('color') ?? 0])
+      ? (Icons.folder_rounded, accent)
       : kinds[t] ?? (Icons.insert_drive_file_rounded, Colors.blueGrey);
   final box = Container(
     width: size,
@@ -58,7 +63,8 @@ class Dashboard extends StatelessWidget {
   final VoidCallback onBrowse;
   final List<Widget> recent;
   final void Function(String) onOpen;
-  const Dashboard({super.key, required this.onCategory, required this.onBrowse, required this.recent, required this.onOpen});
+  final List<(String, IconData, VoidCallback)> extra;
+  const Dashboard({super.key, required this.onCategory, required this.onBrowse, required this.recent, required this.onOpen, required this.extra});
 
   @override
   Widget build(BuildContext context) {
@@ -97,6 +103,16 @@ class Dashboard extends StatelessWidget {
         physics: const NeverScrollableScrollPhysics(),
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
+          for (final (label, icon, tap) in extra)
+            Card(child: InkWell(
+              borderRadius: BorderRadius.circular(radius),
+              onTap: tap,
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(icon, color: accent, size: 34),
+                const SizedBox(height: 6),
+                Text(label, maxLines: 1),
+              ]),
+            )),
           for (final k in kinds.entries)
             Card(
               child: InkWell(
@@ -140,12 +156,18 @@ class Appearance extends StatelessWidget {
             const Text('Accent color'),
             Wrap(children: [
               for (var i = 0; i < accents.length; i++)
-                IconButton(
-                  iconSize: 36,
-                  color: accents[i],
-                  icon: Icon((prefs.getInt('color') ?? 0) == i ? Icons.check_circle : Icons.circle),
-                  onPressed: () => set(prefs.setInt('color', i)),
-                ),
+                Column(children: [
+                  for (final soft in [false, true])
+                    IconButton(
+                      iconSize: 32,
+                      color: shade(i, soft),
+                      icon: Icon((prefs.getInt('color') ?? 0) == i && (prefs.getBool('soft') ?? false) == soft ? Icons.check_circle : Icons.circle),
+                      onPressed: () async {
+                        await prefs.setBool('soft', soft);
+                        await set(prefs.setInt('color', i));
+                      },
+                    ),
+                ]),
             ]),
             const Text('Corner roundness'),
             Slider(value: radius, max: 32, onChanged: (v) => set(prefs.setDouble('radius', v))),

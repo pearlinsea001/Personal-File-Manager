@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'tools.dart';
 import 'package:archive/archive_io.dart';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
@@ -145,19 +146,6 @@ class _HomeState extends State<Home> {
 
   bool get desc => prefs.getBool('${sortKey}Desc') ?? sort != 'Name';
 
-  List<String> sorted(List<String> list) {
-    final stats = {for (final p in list) p: FileStat.statSync(p)};
-    return list..sort((a, b) {
-      final x = stats[a]!, y = stats[b]!;
-      final ad = x.type == FileSystemEntityType.directory;
-      if (ad != (y.type == FileSystemEntityType.directory)) return ad ? -1 : 1;
-      final c = sort == 'Size'
-          ? x.size.compareTo(y.size)
-          : sort == 'Date' ? x.modified.compareTo(y.modified) : nameOf(a).toLowerCase().compareTo(nameOf(b).toLowerCase());
-      return desc ? -c : c;
-    });
-  }
-
   PopupMenuItem<String> entry(String value, IconData icon, [bool on = false]) => PopupMenuItem(
         value: value,
         height: 36,
@@ -227,6 +215,48 @@ class _HomeState extends State<Home> {
     }
   }
 
+  int get minimum => prefs.getInt('min_$cat') ?? 0;
+
+  Future<void> smallMenu() async {
+    final video = cat == 'Videos';
+    final v = await drop([
+      for (final n in video ? [0, 5, 10, 30, 60] : [0, 50, 100, 500, 1024])
+        entry(n == 0 ? 'Show all' : video ? '$n sec' : '$n KB', video ? Icons.timer : Icons.data_usage, minimum == n),
+    ]);
+    if (v == null) return;
+    await prefs.setInt('min_$cat', v == 'Show all' ? 0 : int.parse(v.split(' ').first));
+    await load();
+  }
+
+  Future<void> search() async {
+    final q = await input(cat != null ? 'Search this album' : 'Search this folder and subfolders');
+    if (q == null || q.isEmpty || !mounted) return;
+    setState(() {
+      query = q;
+      dash = false;
+    });
+    await load();
+  }
+
+  Future<void> go(int i) async {
+    if (busy != null) return;
+    if (i == 3 && tab != 3 && !await unlock(context)) return;
+    setState(() {
+      tab = i;
+      dash = true;
+      cat = album = recentType = null;
+      filter = 'All';
+      query = null;
+      selected.clear();
+      items = [];
+    });
+    await load();
+  }
+
+  String note(String p, FileStat s) => sort == 'Date'
+      ? dateText(s.modified)
+      : s.type == FileSystemEntityType.directory ? 'Folder' : sizeText(s.size);
+
   Future<void> load() async {
     var found = <String>[];
     var groups = albums;
@@ -236,18 +266,32 @@ class _HomeState extends State<Home> {
       if (tab == 1) {
         found = await recentlyAdded(days);
       } else if (tab == 2) {
-        found = sorted(saved('fav').where(exists).toList());
+        found = await sortPaths(saved('fav').where(exists).toList(), sort, desc);
       } else if (tab == 0 && cat != null) {
         if (FileIndex.paths.isEmpty) await FileIndex.refresh();
         final all = FileIndex.albums(cat!, hidden);
-        if (album == null) groups = all;
         final skip = prefs.getStringList('hiddenAlbums') ?? [];
-        found = (album == '*'
-                ? [for (final a in all.entries) if (!skip.contains(a.key)) ...a.value]
-                : all[album] ?? <String>[])
-            .where((p) => File(p).existsSync())
-            .toList();
-        found = sorted(found);
+        // The index is already newest first, so no file needs reading here.
+        final every = [
+          for (final p in FileIndex.paths)
+            if (typeOf(p) == cat && all[p.substring(0, p.lastIndexOf('/'))] != null && (hidden || !p.contains('/.'))) p
+        ];
+        final small = await tooSmall(cat!, every, minimum);
+        for (final l in all.values) {
+          l.removeWhere(small.contains);
+        }
+        all.removeWhere((_, l) => l.isEmpty);
+        if (album == null) groups = all;
+        found = album == '*'
+            ? [for (final p in every) if (!small.contains(p) && !skip.contains(p.substring(0, p.lastIndexOf('/')))) p]
+            : [...?all[album]];
+        final q = query?.toLowerCase();
+        if (q != null) found = found.where((p) => nameOf(p).toLowerCase().contains(q)).toList();
+        if (sort != 'Date') {
+          found = await sortPaths(found, sort, desc);
+        } else if (!desc) {
+          found = found.reversed.toList();
+        }
       } else {
         final q = query?.toLowerCase();
         final src = q == null ? Directory(dir).list() : walk(dir);
@@ -256,7 +300,7 @@ class _HomeState extends State<Home> {
           if (e.path != vault && (hidden || !n.startsWith('.')) && (q == null || n.toLowerCase().contains(q)) &&
               (filter == 'All' || (q == null && e is Directory) || (e is File && typeOf(n) == filter))) found.add(e.path);
         }
-        found = sorted(found);
+        found = await sortPaths(found, sort, desc);
       }
     } catch (e) {
       say('Cannot open this folder: $e');
@@ -342,6 +386,8 @@ class _HomeState extends State<Home> {
         query = null;
       });
       await load();
+    } else if (a == 'Details') {
+      await showDetails(context, paths.first);
     } else if (a == 'Share') {
       final files = paths.where((p) => FileSystemEntity.isFileSync(p)).toList();
       if (files.isEmpty) return say('Select files to share');
@@ -504,6 +550,8 @@ class _HomeState extends State<Home> {
     setState(() {
       if (selected.isNotEmpty) {
         selected.clear();
+      } else if (cat != null && query != null) {
+        query = null;
       } else if (album != null) {
         album = null;
         dir = root;
@@ -531,7 +579,7 @@ class _HomeState extends State<Home> {
     return ListTile(
       leading: fileIcon(p, iconSize),
       title: Text(nameOf(p), maxLines: 2, overflow: TextOverflow.ellipsis),
-      subtitle: Text(folder ? 'Folder' : sizeText(s.size)),
+      subtitle: Text(note(p, s)),
       selected: selected.contains(p),
       trailing: selected.contains(p)
           ? const Icon(Icons.check_circle)
@@ -558,6 +606,7 @@ class _HomeState extends State<Home> {
             fileIcon(p, iconSize + 16),
             const SizedBox(height: 6),
             Text(nameOf(p), maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis),
+            if (sort != 'Name') Text(note(p, FileStat.statSync(p)), maxLines: 1, style: const TextStyle(fontSize: 10)),
           ]),
           ]),
         ),
@@ -661,11 +710,18 @@ class _HomeState extends State<Home> {
         drawer: home && busy == null ? menu() : null,
         appBar: AppBar(
           leading: home ? null : BackButton(onPressed: busy == null ? up : null),
-          title: Text(selected.isNotEmpty
+          title: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(selected.isNotEmpty
               ? '${selected.length} selected'
               : tab == 1 ? 'Recent' : tab == 2 ? 'Favorites' : tab == 3 ? 'Settings'
               : cat != null ? (album == null ? cat! : album == '*' ? 'All' : nameOf(album!)) : query != null ? 'Search: $query' : dash ? 'Folderly' : dir == root ? 'Internal storage' : nameOf(dir)),
+            if (tab == 0 && !dash && cat == null && query == null && selected.isEmpty)
+              Text('Internal storage${dir.substring(root.length).replaceAll('/', ' > ')}',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.normal)),
+          ]),
           actions: busy != null ? null : [
+            if (selected.isEmpty && tab == 0 && (cat == null || album != null))
+              IconButton(icon: const Icon(Icons.search), tooltip: 'Search', onPressed: search),
             if (selected.isNotEmpty)
               IconButton(icon: const Icon(Icons.select_all), tooltip: 'Select all', onPressed: () => setState(() => selected.addAll(items))),
             if (selected.isEmpty && tab == 2)
@@ -686,6 +742,7 @@ class _HomeState extends State<Home> {
               PopupMenuButton<String>(
                 onSelected: (a) async {
                   if (a == 'Sort by') return folderMenu(a);
+                  if (a.startsWith('Hide s')) return smallMenu();
                   if (!await unlock(context) || !mounted) return;
                   final p = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const AlbumsScreen()));
                   if (p != null) {
@@ -694,20 +751,25 @@ class _HomeState extends State<Home> {
                   }
                   load();
                 },
-                itemBuilder: (_) => [entry('Sort by', Icons.sort), entry('Albums', Icons.photo_album)],
+                itemBuilder: (_) => [
+                  entry('Sort by', Icons.sort),
+                  if (cat == 'Images' || cat == 'Audio') entry('Hide small files', Icons.filter_alt),
+                  if (cat == 'Videos') entry('Hide short videos', Icons.filter_alt),
+                  entry('Albums', Icons.photo_album),
+                ],
               ),
             if (selected.isNotEmpty)
               PopupMenuButton<String>(
                 onSelected: (a) => action(a == 'Unfavorite' ? 'Favorite' : a),
                 itemBuilder: (_) => [
-                  for (final a in ['Share', 'Copy', 'Move', if (selected.length == 1) 'Rename', 'Delete', 'Hide',
+                  for (final a in ['Share', 'Copy', 'Move', if (selected.length == 1) 'Rename', if (selected.length == 1) 'Details', 'Delete', 'Hide',
                       selected.every(saved('fav').contains) ? 'Unfavorite' : 'Favorite',
                       if (selected.length > 1 && selected.every((p) => typeOf(p) == 'Videos')) 'Merge videos',
                       if (tab == 0) 'Zip', if (tab == 0 && selected.length == 1) 'Unzip'])
                     entry(a, const {
                       'Share': Icons.share, 'Copy': Icons.copy, 'Move': Icons.drive_file_move, 'Rename': Icons.edit,
                       'Delete': Icons.delete, 'Hide': Icons.visibility_off, 'Favorite': Icons.star, 'Unfavorite': Icons.star_border,
-                      'Merge videos': Icons.merge, 'Zip': Icons.folder_zip, 'Unzip': Icons.unarchive,
+                      'Merge videos': Icons.merge, 'Details': Icons.info_outline, 'Zip': Icons.folder_zip, 'Unzip': Icons.unarchive,
                     }[a]!),
                 ],
               )
@@ -717,14 +779,16 @@ class _HomeState extends State<Home> {
                 itemBuilder: (_) => [
                   entry('Sort by', Icons.sort),
                   entry('File type', Icons.filter_list),
-                  entry('Search', Icons.search),
                   entry('New folder', Icons.create_new_folder),
                   entry('Storage use', Icons.pie_chart),
                 ],
               ),
           ],
         ),
-        body: ScrollBars(child: busy != null
+        body: ScrollBars(
+            key: ValueKey('$tab $cat $album $dir $query'),
+            enabled: tab != 3 && !(tab == 0 && dash),
+            child: busy != null
             ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
                 const CircularProgressIndicator(),
                 const SizedBox(height: 16),
@@ -736,6 +800,19 @@ class _HomeState extends State<Home> {
                 ? ListView(children: [
                     head('Appearance'),
                     const Appearance(),
+                    head('Scroll indicator'),
+                    Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
+                      for (final (n, label) in ['Bars', 'Battery', 'Top line'].indexed)
+                        ChoiceChip(label: Text(label), selected: (prefs.getInt('scroll') ?? 0) == n, onSelected: (_) async {
+                          await prefs.setInt('scroll', n);
+                          setState(() {});
+                        }),
+                    ]),
+                    head('Navigation'),
+                    SwitchListTile(title: const Text('Bottom bar'), value: prefs.getBool('bottom') ?? true, onChanged: (v) async {
+                      await prefs.setBool('bottom', v);
+                      setState(() {});
+                    }),
                     head('Files and lists'),
                     SwitchListTile(title: const Text('Show hidden files'), value: hidden, onChanged: (v) async {
                       await prefs.setBool('hidden', v);
@@ -764,6 +841,9 @@ class _HomeState extends State<Home> {
                     : tab == 0 && dash && selected.isEmpty
                         ? Dashboard(
                             onBrowse: () => open(root),
+                            extra: (prefs.getBool('bottom') ?? true)
+                                ? const []
+                                : [('Recent', Icons.history, () => go(1)), ('Favorites', Icons.star, () => go(2)), ('Settings', Icons.settings, () => go(3))],
                             onOpen: open,
                             onCategory: (k) {
                               cat = k;
@@ -828,22 +908,9 @@ class _HomeState extends State<Home> {
         floatingActionButton: clip.isNotEmpty && tab == 0 && !dash && cat == null && busy == null && query == null
             ? FloatingActionButton.extended(onPressed: paste, icon: const Icon(Icons.paste), label: const Text('Paste here'))
             : null,
-        bottomNavigationBar: NavigationBar(
+        bottomNavigationBar: !(prefs.getBool('bottom') ?? true) ? null : NavigationBar(
           selectedIndex: tab,
-          onDestinationSelected: (i) async {
-            if (busy != null) return;
-            if (i == 3 && tab != 3 && !await unlock(context)) return;
-            setState(() {
-              tab = i;
-              dash = true;
-              cat = album = recentType = null;
-              filter = 'All';
-              query = null;
-              selected.clear();
-              items = [];
-            });
-            load();
-          },
+          onDestinationSelected: go,
           destinations: const [
             NavigationDestination(icon: Icon(Icons.home_rounded), label: 'Home'),
             NavigationDestination(icon: Icon(Icons.history), label: 'Recent'),

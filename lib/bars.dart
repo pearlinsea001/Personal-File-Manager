@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'look.dart';
+import 'main.dart';
 
-/// The app's bar column: ten dashes, filled in the accent colour.
+/// Ten dashes in the accent colour.
 class BarColumn extends StatelessWidget {
   final double value;
   final bool fromTop;
@@ -26,17 +27,18 @@ class BarColumn extends StatelessWidget {
   }
 }
 
-/// Shows the bar column for a moment while a page is scrolled.
+/// Scroll indicator. Style 0: bars, 1: battery, 2: line under the top bar.
 class ScrollBars extends StatefulWidget {
   final Widget child;
-  const ScrollBars({super.key, required this.child});
+  final bool enabled;
+  const ScrollBars({super.key, required this.child, required this.enabled});
   @override
   State<ScrollBars> createState() => _ScrollBarsState();
 }
 
 class _ScrollBarsState extends State<ScrollBars> {
   double value = 0;
-  bool shown = false;
+  bool shown = false, scrollable = false;
   Timer? timer;
 
   @override
@@ -45,35 +47,67 @@ class _ScrollBarsState extends State<ScrollBars> {
     super.dispose();
   }
 
-  bool seen(ScrollNotification n) {
-    final m = n.metrics;
-    if (n is ScrollUpdateNotification && m.axis == Axis.vertical && m.maxScrollExtent > 0) {
-      setState(() {
-        value = m.pixels / m.maxScrollExtent;
-        shown = true;
-      });
-      timer?.cancel();
-      timer = Timer(const Duration(seconds: 1), () {
-        if (mounted) setState(() => shown = false);
-      });
-    }
-    return false;
+  void read(ScrollMetrics m, bool moving) {
+    if (m.axis != Axis.vertical) return;
+    setState(() {
+      scrollable = m.maxScrollExtent > 0;
+      value = scrollable ? (m.pixels / m.maxScrollExtent).clamp(0.0, 1.0) : 0;
+      if (moving) shown = scrollable;
+    });
+    if (!moving) return;
+    timer?.cancel();
+    timer = Timer(const Duration(seconds: 1), () {
+      if (mounted) setState(() => shown = false);
+    });
   }
 
+  Widget battery() => Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          width: 18,
+          height: 34,
+          padding: const EdgeInsets.all(2),
+          alignment: Alignment.bottomCenter,
+          decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(6), border: Border.all(color: accent, width: 2)),
+          child: FractionallySizedBox(heightFactor: value, widthFactor: 1,
+              child: DecoratedBox(decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(3)))),
+        ),
+        const SizedBox(width: 2),
+        Container(width: 4, height: 8, decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(2))),
+      ]);
+
   @override
-  Widget build(BuildContext context) => Stack(children: [
-        NotificationListener<ScrollNotification>(onNotification: seen, child: widget.child),
+  Widget build(BuildContext context) {
+    final style = prefs.getInt('scroll') ?? 0;
+    return Stack(children: [
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: (n) {
+          read(n.metrics, false);
+          return false;
+        },
+        child: NotificationListener<ScrollUpdateNotification>(
+          onNotification: (n) {
+            read(n.metrics, true);
+            return false;
+          },
+          child: widget.child,
+        ),
+      ),
+      if (widget.enabled && style == 2 && scrollable)
+        Positioned(left: 0, right: 0, top: 0,
+            child: LinearProgressIndicator(value: value, minHeight: 3, color: accent, backgroundColor: accent.withAlpha(30))),
+      if (widget.enabled && style != 2)
         Positioned(
-          right: 4,
-          top: 0,
-          bottom: 0,
+          right: 8,
+          top: style == 0 ? 0 : null,
+          bottom: style == 0 ? 0 : 12,
           child: IgnorePointer(
             child: Center(child: AnimatedOpacity(
               opacity: shown ? 1 : 0,
               duration: const Duration(milliseconds: 250),
-              child: BarColumn(value, fromTop: true),
+              child: style == 0 ? BarColumn(value, fromTop: true) : battery(),
             )),
           ),
         ),
-      ]);
+    ]);
+  }
 }

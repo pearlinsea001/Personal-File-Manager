@@ -15,10 +15,13 @@ workflows:
           perl -pi -e 's|<application|<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>\n<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>\n<application android:requestLegacyExternalStorage="true"|' android/app/src/main/AndroidManifest.xml
       - name: Permanent signing key
         script: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            mkdir -p ~/.android
-            echo "$KEYSTORE_B64" | base64 --decode > ~/.android/debug.keystore
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "KEYSTORE_B64 is missing. Add it in Codemagic under the group signing."
+            exit 1
           fi
+          mkdir -p ~/.android
+          echo "$KEYSTORE_B64" | base64 --decode > ~/.android/debug.keystore
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep SHA256
       - name: Build
         script: |
           flutter pub get
@@ -28,8 +31,8 @@ workflows:
           perl -pi -e 's|</application>|<service android:name="com.ryanheise.audioservice.AudioService" android:foregroundServiceType="mediaPlayback" android:exported="true"><intent-filter><action android:name="android.media.browse.MediaBrowserService"/></intent-filter></service>\n<receiver android:name="com.ryanheise.audioservice.MediaButtonReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.MEDIA_BUTTON"/></intent-filter></receiver>\n</application>|' $M
           perl -pi -e 's|android:label="[^"]*"|android:label="Folderly"|' android/app/src/main/AndroidManifest.xml
           flutter test
-          flutter build apk --release
-          flutter build appbundle --release
+          flutter build apk --release --build-number=$PROJECT_BUILD_NUMBER
+          flutter build appbundle --release --build-number=$PROJECT_BUILD_NUMBER
     artifacts:
       - build/app/outputs/flutter-apk/*.apk
       - build/app/outputs/bundle/release/*.aab
