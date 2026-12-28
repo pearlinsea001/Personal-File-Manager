@@ -1,8 +1,6 @@
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'main.dart';
 import 'screens.dart';
 import 'types.dart';
@@ -81,79 +79,33 @@ Future<void> showDetails(BuildContext context, String p) async {
   );
 }
 
-/// Our own text tool: type, drag into place, pick size and colour. Pops PNG bytes.
-class TextAdd extends StatefulWidget {
-  final String path;
-  const TextAdd(this.path, {super.key});
-  @override
-  State<TextAdd> createState() => _TextAddState();
-}
-
-class _TextAddState extends State<TextAdd> {
-  final key = GlobalKey();
+/// Asks for the words and colour; the editor then lets you pinch and drag them.
+Future<Widget?> askText(BuildContext context) {
   final input = TextEditingController();
-  Offset at = const Offset(.1, .4);
-  double size = 32, ratio = 1;
-  int width = 1080;
-  Color color = Colors.white;
-  bool ready = false;
-
-  @override
-  void initState() {
-    super.initState();
-    File(widget.path).readAsBytes().then(decodeImageFromList).then((i) {
-      if (mounted) setState(() {
-        ratio = i.width / i.height;
-        width = i.width;
-        ready = true;
-      });
-    });
-  }
-
-  Future<void> done() async {
-    FocusScope.of(context).unfocus();
-    final box = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
-    final image = await box.toImage(pixelRatio: width.clamp(1, 3000) / box.size.width);
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    if (mounted) Navigator.pop(context, data!.buffer.asUint8List());
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Add text'), actions: [
-          if (ready) IconButton(icon: const Icon(Icons.save), onPressed: done),
+  var color = Colors.white;
+  return showDialog<Widget>(
+    context: context,
+    builder: (x) => StatefulBuilder(
+      builder: (x, set) => AlertDialog(
+        title: const Text('Add text'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: input, autofocus: true, style: TextStyle(color: color)),
+          Wrap(children: [
+            for (final c in [Colors.white, Colors.black, Colors.red, Colors.orange, Colors.yellow, Colors.green, Colors.blue, Colors.purple])
+              IconButton(color: c, icon: Icon(color == c ? Icons.check_circle : Icons.circle), onPressed: () => set(() => color = c)),
+          ]),
         ]),
-        body: !ready
-            ? const Center(child: CircularProgressIndicator())
-            : Column(children: [
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: TextField(controller: input, autofocus: true, onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(hintText: 'Type here, then drag it on the photo', border: OutlineInputBorder())),
-                ),
-                Expanded(
-                  child: Center(child: AspectRatio(aspectRatio: ratio, child: RepaintBoundary(
-                    key: key,
-                    child: LayoutBuilder(builder: (_, c) => Stack(fit: StackFit.expand, children: [
-                          Image.file(File(widget.path), fit: BoxFit.fill),
-                          Positioned(
-                            left: at.dx * c.maxWidth,
-                            top: at.dy * c.maxHeight,
-                            child: GestureDetector(
-                              onPanUpdate: (d) => setState(() => at = Offset(
-                                  (at.dx + d.delta.dx / c.maxWidth).clamp(0.0, .9),
-                                  (at.dy + d.delta.dy / c.maxHeight).clamp(0.0, .9))),
-                              child: Text(input.text, style: TextStyle(fontSize: size, color: color, fontWeight: FontWeight.bold)),
-                            ),
-                          ),
-                        ])),
-                  ))),
-                ),
-                Slider(value: size, min: 12, max: 96, onChanged: (v) => setState(() => size = v)),
-                SafeArea(child: Wrap(children: [
-                  for (final c in [Colors.white, Colors.black, Colors.red, Colors.orange, Colors.yellow, Colors.green, Colors.blue, Colors.purple])
-                    IconButton(color: c, iconSize: 32, icon: Icon(color == c ? Icons.check_circle : Icons.circle), onPressed: () => setState(() => color = c)),
-                ])),
-              ]),
-      );
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(x), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(x, input.text.trim().isEmpty
+                ? null
+                : FittedBox(child: Text(input.text.trim(),
+                    style: TextStyle(fontSize: 64, color: color, fontWeight: FontWeight.bold, decoration: TextDecoration.none)))),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    ),
+  );
 }

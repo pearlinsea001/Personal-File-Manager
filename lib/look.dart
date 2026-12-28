@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'main.dart';
+import 'live.dart';
 import 'more.dart';
 import 'screens.dart';
 import 'types.dart';
@@ -52,7 +53,7 @@ Widget fileIcon(String p, double size) {
     width: size,
     height: size,
     decoration: BoxDecoration(color: col.withAlpha(36), borderRadius: BorderRadius.circular(radius * .6)),
-    child: Icon(icon, color: col, size: size * .6),
+    child: Center(child: LiveIcon(folder ? 'Folder' : t, icon, col, size * .6)),
   );
   if (!folder && (t == 'Images' || t == 'Videos' || t == 'Audio')) return mediaThumb(p, size, box);
   return box;
@@ -103,23 +104,13 @@ class Dashboard extends StatelessWidget {
         physics: const NeverScrollableScrollPhysics(),
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
-          for (final (label, icon, tap) in extra)
-            Card(child: InkWell(
-              borderRadius: BorderRadius.circular(radius),
-              onTap: tap,
-              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                Icon(icon, color: accent, size: 34),
-                const SizedBox(height: 6),
-                Text(label, maxLines: 1),
-              ]),
-            )),
           for (final k in kinds.entries)
             Card(
               child: InkWell(
                 borderRadius: BorderRadius.circular(radius),
                 onTap: () => onCategory(k.key),
                 child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Icon(k.value.$1, color: k.value.$2, size: 34),
+                  LiveIcon(k.key, k.value.$1, k.value.$2, 34),
                   const SizedBox(height: 6),
                   Text(k.key, maxLines: 1),
                 ]),
@@ -127,6 +118,34 @@ class Dashboard extends StatelessWidget {
             ),
         ],
       ),
+      if (extra.isNotEmpty)
+        Row(children: [
+          for (final (n, e) in extra.indexed)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: InkWell(
+                  onTap: e.$3,
+                  child: Container(
+                    height: 96,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(radius),
+                      gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: const [
+                        [Color(0xFF0A84FF), Color(0xFF00C2D7)],
+                        [Color(0xFFFFB224), Color(0xFFF76B15)],
+                        [Color(0xFF8E4EC6), Color(0xFFD6409F)],
+                      ][n % 3]),
+                    ),
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Icon(e.$2, color: Colors.white, size: 34),
+                      const SizedBox(height: 6),
+                      Text(e.$1, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+        ]),
       UserShortcuts(onOpen),
       if (recent.isNotEmpty) ...[const SizedBox(height: 16), const Text('Recent', style: head), ...recent],
     ]);

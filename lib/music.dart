@@ -12,7 +12,8 @@ List<String> queue = [];
 class AudioScreen extends StatefulWidget {
   final List<String> files;
   final int start;
-  const AudioScreen(this.files, this.start, {super.key});
+  final Duration from;
+  const AudioScreen(this.files, this.start, {super.key, this.from = Duration.zero});
   @override
   State<AudioScreen> createState() => _AudioState();
 }
@@ -36,7 +37,7 @@ class _AudioState extends State<AudioScreen> {
     try {
       await music.setAudioSources(
           [for (final p in queue) AudioSource.uri(Uri.file(p), tag: MediaItem(id: p, title: nameOf(p)))],
-          initialIndex: widget.start);
+          initialIndex: widget.start, initialPosition: widget.from);
       music.play();
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('This file cannot be played')));

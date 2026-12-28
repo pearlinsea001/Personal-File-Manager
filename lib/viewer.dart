@@ -68,22 +68,12 @@ class _ViewerState extends State<MediaViewer> {
     }
     final ext = p.split('.').last.toLowerCase();
     var png = ext == 'png' || ext == 'webp';
-    final how = await showModalBottomSheet<String>(
-      context: context,
-      builder: (x) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        for (final (icon, label) in [(Icons.tune, 'Crop, adjust and draw'), (Icons.text_fields, 'Add text')])
-          ListTile(leading: Icon(icon), title: Text(label), onTap: () => Navigator.pop(x, label)),
-      ])),
-    );
-    if (how == null || !mounted) return;
     Uint8List? result;
-    if (how == 'Add text') {
-      result = await Navigator.push<Uint8List>(context, MaterialPageRoute(builder: (_) => TextAdd(p)));
-      png = true;
-    } else {
+    final editor = GlobalKey<ProImageEditorState>();
       await Navigator.push(context, MaterialPageRoute(builder: (x) => MediaQuery(
         data: MediaQuery.of(x).copyWith(textScaler: TextScaler.noScaling),
-        child: Theme(data: ThemeData.dark(), child: ProImageEditor.file(
+        child: Theme(data: ThemeData.dark(), child: Stack(children: [ProImageEditor.file(
+          key: editor,
           File(p),
           configs: ProImageEditorConfigs(
             mainEditor: const MainEditorConfigs(icons: MainEditorIcons(doneIcon: Icons.save), tools: [
@@ -102,8 +92,21 @@ class _ViewerState extends State<MediaViewer> {
             },
             onCloseEditor: (_) => Navigator.pop(x),
           ),
-        )))));
-    }
+        ),
+          Positioned(
+            right: 12,
+            bottom: 120,
+            child: FloatingActionButton.small(
+              heroTag: null,
+              tooltip: 'Add text',
+              child: const Icon(Icons.text_fields),
+              onPressed: () async {
+                final layer = await askText(x);
+                if (layer != null) editor.currentState?.addLayer(WidgetLayer(widget: layer));
+              },
+            ),
+          ),
+        ])))));
     if (result == null || !mounted) return;
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -298,7 +301,7 @@ class Player extends StatefulWidget {
 
 class _PlayerState extends State<Player> {
   late final v = VideoPlayerController.file(File(widget.path));
-  bool soundOnly = false, wide = false;
+  bool wide = false;
   double volume = .5, light = .5;
   String? slider, error;
   Timer? hideBars, hideSlider;
@@ -390,11 +393,7 @@ class _PlayerState extends State<Player> {
         change(which, (right ? volume : light) - d.delta.dy / 250);
       },
       child: Stack(children: [
-        Center(
-          child: soundOnly
-              ? const Icon(Icons.headphones, size: 120, color: Colors.white)
-              : AspectRatio(aspectRatio: v.value.aspectRatio, child: VideoPlayer(v)),
-        ),
+        Center(child: AspectRatio(aspectRatio: v.value.aspectRatio, child: VideoPlayer(v))),
         for (final which in ['light', 'volume'])
           Positioned(
             left: which == 'light' ? 8 : null,
@@ -437,14 +436,20 @@ class _PlayerState extends State<Player> {
                     Listener(onPointerDown: (_) => poke(), child: VideoProgressIndicator(v, allowScrubbing: true, padding: const EdgeInsets.all(12))),
                     Text('${time(v.value.position)} / ${time(v.value.duration)}', style: const TextStyle(color: Colors.white)),
                     Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                      white(v.value.isPlaying ? Icons.pause_circle : Icons.play_circle, () => v.value.isPlaying ? v.pause() : v.play(), 40),
+                      white(v.value.isPlaying ? Icons.pause_circle : Icons.play_circle, () {
+                        if (!v.value.isPlaying) music.pause();
+                        v.value.isPlaying ? v.pause() : v.play();
+                      }, 40),
                       white(Icons.brightness_6, () => showSlider('light')),
                       white(Icons.volume_up, () => showSlider('volume')),
                       white(Icons.screen_rotation, () {
                         wide = !wide;
                         SystemChrome.setPreferredOrientations([wide ? DeviceOrientation.landscapeLeft : DeviceOrientation.portraitUp]);
                       }),
-                      white(soundOnly ? Icons.videocam : Icons.headphones, () => setState(() => soundOnly = !soundOnly)),
+                      white(Icons.headphones, () {
+                        v.pause();
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => AudioScreen([widget.path], 0, from: v.value.position)));
+                      }),
                       PopupMenuButton<double>(
                         icon: const Icon(Icons.speed, color: Colors.white),
                         onOpened: poke,

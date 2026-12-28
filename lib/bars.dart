@@ -61,18 +61,19 @@ class _ScrollBarsState extends State<ScrollBars> {
     });
   }
 
-  Widget battery() => Row(mainAxisSize: MainAxisSize.min, children: [
+  Widget battery() => Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Container(
           width: 18,
           height: 34,
           padding: const EdgeInsets.all(2),
           alignment: Alignment.bottomCenter,
-          decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(6), border: Border.all(color: accent, width: 2)),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), border: Border.all(color: accent, width: 2)),
           child: FractionallySizedBox(heightFactor: value, widthFactor: 1,
               child: DecoratedBox(decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(3)))),
         ),
         const SizedBox(width: 2),
-        Container(width: 4, height: 8, decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(2))),
+        // The dot sits one third of the way down.
+        Container(width: 4, height: 8, margin: const EdgeInsets.only(top: 7.3), decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(2))),
       ]);
 
   @override

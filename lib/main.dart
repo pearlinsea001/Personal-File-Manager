@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
+import 'live.dart';
 import 'tools.dart';
 import 'package:archive/archive_io.dart';
 import 'package:flutter/material.dart';
@@ -43,6 +46,8 @@ String sizeText(int n) {
   if (n < 1073741824) return '${(n / 1048576).toStringAsFixed(1)} MB';
   return '${(n / 1073741824).toStringAsFixed(2)} GB';
 }
+
+Future<List<String>> listAll(String dir) => Isolate.run(() async => [await for (final e in walk(dir)) e.path]);
 
 /// Recursive listing that skips folders Android blocks.
 Stream<FileSystemEntity> walk(String dir) async* {
@@ -132,6 +137,7 @@ class _HomeState extends State<Home> {
   Future<void> ask() async {
     allowed = await Permission.manageExternalStorage.request().isGranted ||
         await Permission.storage.request().isGranted;
+    await Permission.notification.request();
     await load();
     if (allowed) {
       FileIndex.refresh().then((_) {
@@ -228,14 +234,34 @@ class _HomeState extends State<Home> {
     await load();
   }
 
-  Future<void> search() async {
-    final q = await input(cat != null ? 'Search this album' : 'Search this folder and subfolders');
-    if (q == null || q.isEmpty || !mounted) return;
-    setState(() {
-      query = q;
-      dash = false;
+  bool searching = false, wasDash = false;
+  final searchText = TextEditingController();
+  Future<List<String>>? everything;
+  Timer? typing;
+
+  void startSearch() => setState(() {
+        searching = true;
+        wasDash = dash;
+        dash = false;
+        searchText.clear();
+        everything = null;
+        items = [];
+      });
+
+  void endSearch() {
+    typing?.cancel();
+    searching = false;
+    query = null;
+    everything = null;
+  }
+
+  /// Waits for a pause in typing before searching.
+  void typed(String text) {
+    typing?.cancel();
+    typing = Timer(const Duration(milliseconds: 350), () {
+      query = text.trim().isEmpty ? null : text.trim();
+      load();
     });
-    await load();
   }
 
   Future<void> go(int i) async {
@@ -243,6 +269,7 @@ class _HomeState extends State<Home> {
     if (i == 3 && tab != 3 && !await unlock(context)) return;
     setState(() {
       tab = i;
+      endSearch();
       dash = true;
       cat = album = recentType = null;
       filter = 'All';
@@ -294,11 +321,22 @@ class _HomeState extends State<Home> {
         }
       } else {
         final q = query?.toLowerCase();
-        final src = q == null ? Directory(dir).list() : walk(dir);
-        await for (final e in src) {
-          final n = nameOf(e.path);
-          if (e.path != vault && (hidden || !n.startsWith('.')) && (q == null || n.toLowerCase().contains(q)) &&
-              (filter == 'All' || (q == null && e is Directory) || (e is File && typeOf(n) == filter))) found.add(e.path);
+        if (searching) {
+          if (q != null) {
+            final all = await (everything ??= listAll(dir));
+            found = all
+                .where((p) => nameOf(p).toLowerCase().contains(q) && (hidden || !p.substring(dir.length).contains('/.')))
+                .take(500)
+                .toList();
+          }
+        } else {
+          await for (final e in Directory(dir).list()) {
+            final n = nameOf(e.path);
+            if (e.path != vault && (hidden || !n.startsWith('.')) &&
+                (filter == 'All' || e is Directory || typeOf(n) == filter)) {
+              found.add(e.path);
+            }
+          }
         }
         found = await sortPaths(found, sort, desc);
       }
@@ -487,6 +525,7 @@ class _HomeState extends State<Home> {
     if (FileSystemEntity.isDirectorySync(p)) {
       setState(() {
         dir = p;
+        endSearch();
         cat = album = null;
         dash = false;
         tab = 0;
@@ -550,8 +589,9 @@ class _HomeState extends State<Home> {
     setState(() {
       if (selected.isNotEmpty) {
         selected.clear();
-      } else if (cat != null && query != null) {
-        query = null;
+      } else if (searching) {
+        endSearch();
+        dash = wasDash;
       } else if (album != null) {
         album = null;
         dir = root;
@@ -579,7 +619,7 @@ class _HomeState extends State<Home> {
     return ListTile(
       leading: fileIcon(p, iconSize),
       title: Text(nameOf(p), maxLines: 2, overflow: TextOverflow.ellipsis),
-      subtitle: Text(note(p, s)),
+      subtitle: cat != null ? null : Text(note(p, s)),
       selected: selected.contains(p),
       trailing: selected.contains(p)
           ? const Icon(Icons.check_circle)
@@ -606,7 +646,7 @@ class _HomeState extends State<Home> {
             fileIcon(p, iconSize + 16),
             const SizedBox(height: 6),
             Text(nameOf(p), maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis),
-            if (sort != 'Name') Text(note(p, FileStat.statSync(p)), maxLines: 1, style: const TextStyle(fontSize: 10)),
+            if (sort != 'Name' && cat == null) Text(note(p, FileStat.statSync(p)), maxLines: 1, style: const TextStyle(fontSize: 10)),
           ]),
           ]),
         ),
@@ -710,7 +750,13 @@ class _HomeState extends State<Home> {
         drawer: home && busy == null ? menu() : null,
         appBar: AppBar(
           leading: home ? null : BackButton(onPressed: busy == null ? up : null),
-          title: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          bottom: searching && loading
+              ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator())
+              : null,
+          title: searching && selected.isEmpty
+              ? TextField(controller: searchText, autofocus: true, onChanged: typed,
+                  decoration: const InputDecoration(hintText: 'Search', border: InputBorder.none))
+              : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(selected.isNotEmpty
               ? '${selected.length} selected'
               : tab == 1 ? 'Recent' : tab == 2 ? 'Favorites' : tab == 3 ? 'Settings'
@@ -720,8 +766,10 @@ class _HomeState extends State<Home> {
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.normal)),
           ]),
           actions: busy != null ? null : [
-            if (selected.isEmpty && tab == 0 && (cat == null || album != null))
-              IconButton(icon: const Icon(Icons.search), tooltip: 'Search', onPressed: search),
+            if (searching && selected.isEmpty)
+              IconButton(icon: const Icon(Icons.close), onPressed: up)
+            else if (selected.isEmpty && tab == 0 && (cat == null || album != null))
+              IconButton(icon: const Icon(Icons.search), tooltip: 'Search', onPressed: startSearch),
             if (selected.isNotEmpty)
               IconButton(icon: const Icon(Icons.select_all), tooltip: 'Select all', onPressed: () => setState(() => selected.addAll(items))),
             if (selected.isEmpty && tab == 2)
@@ -773,7 +821,7 @@ class _HomeState extends State<Home> {
                     }[a]!),
                 ],
               )
-            else if (tab == 0 && !dash && cat == null)
+            else if (tab == 0 && !dash && cat == null && !searching)
               PopupMenuButton<String>(
                 onSelected: folderMenu,
                 itemBuilder: (_) => [
@@ -786,7 +834,7 @@ class _HomeState extends State<Home> {
           ],
         ),
         body: ScrollBars(
-            key: ValueKey('$tab $cat $album $dir $query'),
+            key: ValueKey('$tab $cat $album $dir $searching'),
             enabled: tab != 3 && !(tab == 0 && dash),
             child: busy != null
             ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -800,6 +848,11 @@ class _HomeState extends State<Home> {
                 ? ListView(children: [
                     head('Appearance'),
                     const Appearance(),
+                    SwitchListTile(title: const Text('Icon animations'), value: prefs.getBool('anim') ?? true, onChanged: (v) async {
+                      await prefs.setBool('anim', v);
+                      look.value++;
+                      setState(() {});
+                    }),
                     head('Scroll indicator'),
                     Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
                       for (final (n, label) in ['Bars', 'Battery', 'Top line'].indexed)
