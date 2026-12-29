@@ -44,22 +44,94 @@ class _GalleryIconAnimationState extends State<GalleryIconAnimation> with Single
     final angleDeg = _interpolateTurn(f);
     final cos2 = math.cos(2.0 * angleDeg * math.pi / 180.0);
     final glassScale = 1.0 + 0.11 * cos2 * cos2;
-    final tiltDeg = _interpolateTilt(f), drawProgress = _strokeDrawProgress(f);
-    return SizedBox(width: widget.size, height: widget.size, child: FittedBox(fit: BoxFit.contain,
-      child: SizedBox(width: 582, height: 564, child: Stack(children: [
-        Positioned(left: 141, top: 133, child: Transform.rotate(angle: -7.0 * math.pi / 180.0,
-          child: Container(width: 300, height: 300, decoration: BoxDecoration(color: const Color(0xFF66D15E), borderRadius: BorderRadius.circular(8))))),
-        Positioned(left: 141, top: 133, child: Transform(alignment: Alignment.center,
-          transform: Matrix4.identity()..rotateZ(angleDeg * math.pi / 180.0)..scale(glassScale, glassScale),
-          child: Container(width: 300, height: 300, decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), boxShadow: [
-            BoxShadow(color: Colors.black.withValues(alpha: 0.16), blurRadius: 24, spreadRadius: 2, offset: const Offset(0, 8)),
-            BoxShadow(color: const Color(0xFF287A24).withValues(alpha: 0.16), blurRadius: 10),
-          ]), child: ClipRRect(borderRadius: BorderRadius.circular(8), child: BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-            child: Container(decoration: BoxDecoration(color: const Color(0xFFDCF3E8).withValues(alpha: 0.42), borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.white.withValues(alpha: 0.6), width: 1.5))))))),
-        Positioned.fill(child: CustomPaint(painter: _GalleryIconStrokePainter(tiltDeg: tiltDeg, drawProgress: drawProgress))),
-      ]))),
+    final tiltDeg = _interpolateTilt(f);
+    final drawProgress = _strokeDrawProgress(f);
+
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: FittedBox(
+        fit: BoxFit.contain,
+        child: SizedBox(
+          width: 582,
+          height: 564,
+          child: Stack(
+            children: [
+              Positioned(
+                left: 141,
+                top: 133,
+                child: Transform.rotate(
+                  angle: -7.0 * math.pi / 180.0,
+                  child: Container(
+                    width: 300,
+                    height: 300,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF66D15E),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 141,
+                top: 133,
+                child: Transform(
+                  alignment: Alignment.center,
+                  transform: Matrix4.identity()
+                    ..rotateZ(angleDeg * math.pi / 180.0)
+                    ..scale(glassScale, glassScale),
+                  child: Container(
+                    width: 300,
+                    height: 300,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.16),
+                          blurRadius: 24,
+                          spreadRadius: 2,
+                          offset: const Offset(0, 8),
+                        ),
+                        BoxShadow(
+                          color: const Color(0xFF287A24).withValues(alpha: 0.16),
+                          blurRadius: 10,
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFDCF3E8).withValues(alpha: 0.42),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.6),
+                              width: 1.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _GalleryIconStrokePainter(
+                    tiltDeg: tiltDeg,
+                    drawProgress: drawProgress,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
+
 }
 
 class _GalleryIconStrokePainter extends CustomPainter {
