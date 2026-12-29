@@ -848,7 +848,7 @@ class _HomeState extends State<Home> {
                 ? ListView(children: [
                     head('Appearance'),
                     const Appearance(),
-                    SwitchListTile(title: const Text('Icon animations'), value: prefs.getBool('anim') ?? true, onChanged: (v) async {
+                    SwitchListTile(title: const Text('Category animations'), value: prefs.getBool('anim') ?? true, onChanged: (v) async {
                       await prefs.setBool('anim', v);
                       look.value++;
                       setState(() {});

@@ -1,6 +1,11 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'category_animation.dart';
+import 'category_animations/documents.dart';
+import 'category_animations/spinner_video.dart';
+import 'category_animations/image.dart';
+import 'category_animations/app.dart';
+import 'category_animations/audio.dart';
 import 'main.dart';
 import 'live.dart';
 import 'more.dart';
@@ -119,10 +124,24 @@ class Dashboard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(radius),
                   onTap: () => onCategory(k.key),
                   child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    if (k.key == 'Archives')
-                      const ZipFolderAnimation(size: 48)
-                    else
-                      LiveIcon(k.key, k.value.$1, k.value.$2, 34),
+                    ValueListenableBuilder<int>(
+                      valueListenable: look,
+                      builder: (context, _, __) {
+                        final enabled = prefs.getBool('anim') ?? true;
+                        return TickerMode(
+                          enabled: enabled,
+                          child: switch (k.key) {
+                            'Images' => const GalleryIconAnimation(size: 48),
+                            'Videos' => const SpinningDiscLoader(size: 48),
+                            'Audio' => const AudioIconAnimation(size: 48),
+                            'Documents' => const DocumentsPencilAnimation(size: 48),
+                            'Archives' => const ZipFolderAnimation(size: 48),
+                            'Apps' => const WavingAndroidMascot(size: 48),
+                            _ => LiveIcon(k.key, k.value.$1, k.value.$2, 34),
+                          },
+                        );
+                      },
+                    ),
                     const SizedBox(height: 6),
                     Text(k.key, maxLines: 1),
                   ]),

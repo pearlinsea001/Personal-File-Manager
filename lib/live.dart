@@ -28,7 +28,6 @@ class _LiveIconState extends State<LiveIcon> with SingleTickerProviderStateMixin
     if (on && !c.isAnimating) c.repeat();
     if (!on) c.stop();
     Widget icon(IconData i) => Icon(i, color: widget.color, size: widget.size);
-    if (!on) return icon(widget.icon);
     return AnimatedBuilder(
       animation: c,
       builder: (_, __) {
