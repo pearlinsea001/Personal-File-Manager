@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'category_animation.dart';
 import 'main.dart';
 import 'live.dart';
 import 'more.dart';
@@ -104,16 +105,28 @@ class Dashboard extends StatelessWidget {
         physics: const NeverScrollableScrollPhysics(),
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
-          for (final k in kinds.entries)
-            Card(
-              child: InkWell(
-                borderRadius: BorderRadius.circular(radius),
-                onTap: () => onCategory(k.key),
-                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  LiveIcon(k.key, k.value.$1, k.value.$2, 34),
-                  const SizedBox(height: 6),
-                  Text(k.key, maxLines: 1),
-                ]),
+          for (final (i, k) in kinds.entries.indexed)
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0.82, end: 1.0),
+              duration: Duration(milliseconds: 420 + i * 65),
+              curve: Curves.easeOutBack,
+              builder: (context, scale, child) => Opacity(
+                opacity: ((scale - 0.82) / 0.18).clamp(0.0, 1.0).toDouble(),
+                child: Transform.scale(scale: scale, child: child),
+              ),
+              child: Card(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(radius),
+                  onTap: () => onCategory(k.key),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    if (k.key == 'Archives')
+                      const ZipFolderAnimation(size: 48)
+                    else
+                      LiveIcon(k.key, k.value.$1, k.value.$2, 34),
+                    const SizedBox(height: 6),
+                    Text(k.key, maxLines: 1),
+                  ]),
+                ),
               ),
             ),
         ],
@@ -122,26 +135,24 @@ class Dashboard extends StatelessWidget {
         Row(children: [
           for (final (n, e) in extra.indexed)
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(4),
-                child: InkWell(
-                  onTap: e.$3,
-                  child: Container(
-                    height: 96,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(radius),
-                      gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: const [
+              child: InkWell(
+                borderRadius: BorderRadius.circular(radius),
+                onTap: e.$3,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Column(children: [
+                    // Coloured icon only, with no tile behind it.
+                    ShaderMask(
+                      shaderCallback: (box) => LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: const [
                         [Color(0xFF0A84FF), Color(0xFF00C2D7)],
                         [Color(0xFFFFB224), Color(0xFFF76B15)],
                         [Color(0xFF8E4EC6), Color(0xFFD6409F)],
-                      ][n % 3]),
+                      ][n % 3]).createShader(box),
+                      child: Icon(e.$2, color: Colors.white, size: 40),
                     ),
-                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      Icon(e.$2, color: Colors.white, size: 34),
-                      const SizedBox(height: 6),
-                      Text(e.$1, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-                    ]),
-                  ),
+                    const SizedBox(height: 6),
+                    Text(e.$1, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  ]),
                 ),
               ),
             ),

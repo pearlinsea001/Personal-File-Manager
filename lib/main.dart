@@ -245,7 +245,7 @@ class _HomeState extends State<Home> {
         dash = false;
         searchText.clear();
         everything = null;
-        items = [];
+        if (cat == null) items = [];
       });
 
   void endSearch() {
@@ -309,7 +309,7 @@ class _HomeState extends State<Home> {
         }
         all.removeWhere((_, l) => l.isEmpty);
         if (album == null) groups = all;
-        found = album == '*'
+        found = album == '*' || (searching && album == null && query != null)
             ? [for (final p in every) if (!small.contains(p) && !skip.contains(p.substring(0, p.lastIndexOf('/')))) p]
             : [...?all[album]];
         final q = query?.toLowerCase();
@@ -768,7 +768,7 @@ class _HomeState extends State<Home> {
           actions: busy != null ? null : [
             if (searching && selected.isEmpty)
               IconButton(icon: const Icon(Icons.close), onPressed: up)
-            else if (selected.isEmpty && tab == 0 && (cat == null || album != null))
+            else if (selected.isEmpty && tab == 0)
               IconButton(icon: const Icon(Icons.search), tooltip: 'Search', onPressed: startSearch),
             if (selected.isNotEmpty)
               IconButton(icon: const Icon(Icons.select_all), tooltip: 'Select all', onPressed: () => setState(() => selected.addAll(items))),
@@ -912,7 +912,7 @@ class _HomeState extends State<Home> {
                             ? const Center(child: CircularProgressIndicator())
                         : tab == 1 || tab == 2
                             ? RefreshIndicator(onRefresh: load, child: recentView())
-                            : tab == 0 && cat != null && album == null
+                            : tab == 0 && cat != null && album == null && query == null
                                 ? RefreshIndicator(onRefresh: deepScan, child: GridView.extent(maxCrossAxisExtent: 180, padding: const EdgeInsets.all(12), children: [
                                     if (albums.isNotEmpty)
                                       FolderTile('All', shownAlbums().isEmpty ? root : shownAlbums().first.value.first,
