@@ -9,9 +9,10 @@ import 'look.dart';
 const vault = '$root/.folderly_hidden';
 
 /// Asks for the password; the first time, creates it. True when correct.
-Future<bool> unlock(BuildContext context) async {
+Future<bool> unlock(BuildContext context, {bool create = false}) async {
   final saved = prefs.getString('pass');
-  if (saved == null && (prefs.getBool('noPass') ?? false)) return true;
+  // Nothing is locked until a password is set in Settings.
+  if (saved == null && !create) return true;
   final a = TextEditingController(), b = TextEditingController();
   Widget field(TextEditingController c, String label) =>
       TextField(controller: c, obscureText: true, decoration: InputDecoration(labelText: label));

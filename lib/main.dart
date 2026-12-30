@@ -177,8 +177,7 @@ class _HomeState extends State<Home> {
     final old = prefs.getString('pass');
     if (old != null && !await unlock(context)) return;
     await prefs.remove('pass');
-    await prefs.setBool('noPass', remove);
-    if (!remove && mounted && !await unlock(context) && old != null) await prefs.setString('pass', old);
+    if (!remove && mounted && !await unlock(context, create: true) && old != null) await prefs.setString('pass', old);
     if (mounted) setState(() {});
   }
 
@@ -535,10 +534,14 @@ class _HomeState extends State<Home> {
     }
     if (!mounted) return;
     if (isMedia(p)) {
-      var media = items.where((x) => isMedia(x) && exists(x)).toList();
+      // No file checks here: thousands of them would freeze the screen.
+      var media = items.where(isMedia).toList();
       if (!media.contains(p)) media = [p];
+      final before = FileIndex.paths;
       await Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(media, media.indexOf(p))));
-      return load();
+      // Rebuild the list only if something may have changed.
+      if (tab != 0 || !identical(before, FileIndex.paths)) await load();
+      return;
     }
     if (typeOf(p) == 'Audio') {
       var songs = items.where((x) => typeOf(x) == 'Audio' && exists(x)).toList();

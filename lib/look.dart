@@ -59,7 +59,7 @@ Widget fileIcon(String p, double size) {
     width: size,
     height: size,
     decoration: BoxDecoration(color: col.withAlpha(36), borderRadius: BorderRadius.circular(radius * .6)),
-    child: Center(child: LiveIcon(folder ? 'Folder' : t, icon, col, size * .6)),
+    child: Center(child: Icon(icon, color: col, size: size * .6)),
   );
   if (!folder && (t == 'Images' || t == 'Videos' || t == 'Audio')) return mediaThumb(p, size, box);
   return box;

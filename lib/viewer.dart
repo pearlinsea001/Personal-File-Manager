@@ -287,7 +287,17 @@ class _ZoomState extends State<Zoom> {
           setState(() => zoomed = t.value.getMaxScaleOnAxis() > 1.05);
           widget.onZoom(zoomed);
         },
-        child: Center(child: Image.file(File(widget.path), errorBuilder: (_, __, ___) => const Text('This picture cannot be shown'))),
+        child: Center(
+          // Decode at screen size: full camera photos can stall the phone.
+          child: Image(
+            image: ResizeImage(FileImage(File(widget.path)),
+                width: (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context) * 1.5).round(),
+                height: (MediaQuery.sizeOf(context).height * MediaQuery.devicePixelRatioOf(context) * 1.5).round(),
+                policy: ResizeImagePolicy.fit),
+            frameBuilder: (_, child, frame, sync) => frame == null && !sync ? const CircularProgressIndicator() : child,
+            errorBuilder: (_, __, ___) => const Text('This picture cannot be shown'),
+          ),
+        ),
       );
 }
 

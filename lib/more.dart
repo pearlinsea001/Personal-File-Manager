@@ -29,14 +29,67 @@ Future<Map<String, List<String>>> scanAlbums(String type, bool hidden, String? d
 
 void clearThumbs() => _thumbs.clear();
 
-Widget mediaThumb(String p, double size, Widget fallback) => FutureBuilder<Uint8List?>(
-      future: _thumbs[p] ??= (_thumbs.length > 600 ? (_thumbs..clear()) : _thumbs)[p] = native.invokeMethod<Uint8List>('thumb', {'path': p}),
-      builder: (_, s) => s.data == null
-          ? fallback
-          : ClipRRect(
-              borderRadius: BorderRadius.circular(radius * .6),
-              child: Image.memory(s.data!, width: size, height: size, fit: BoxFit.cover)),
-    );
+Widget mediaThumb(String p, double size, Widget fallback) => _Thumb(p, size, fallback, key: ValueKey(p));
+
+/// Newest requests run first; tiles scrolled past are dropped from the line.
+final _waiting = <_ThumbState>[];
+int _working = 0;
+
+void _next() {
+  while (_working < 3 && _waiting.isNotEmpty) {
+    final tile = _waiting.removeLast();
+    final path = tile.widget.path;
+    _working++;
+    final job = _thumbs[path] ??= native.invokeMethod<Uint8List>('thumb', {'path': path});
+    job.then(tile.show, onError: (_) {}).whenComplete(() {
+      _working--;
+      _next();
+    });
+  }
+}
+
+class _Thumb extends StatefulWidget {
+  final String path;
+  final double size;
+  final Widget fallback;
+  const _Thumb(this.path, this.size, this.fallback, {super.key});
+  @override
+  State<_Thumb> createState() => _ThumbState();
+}
+
+class _ThumbState extends State<_Thumb> {
+  Uint8List? data;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_thumbs.length > 600) _thumbs.clear();
+    final ready = _thumbs[widget.path];
+    if (ready != null) {
+      ready.then(show, onError: (_) {});
+    } else {
+      _waiting.add(this);
+      _next();
+    }
+  }
+
+  void show(Uint8List? bytes) {
+    if (mounted) setState(() => data = bytes);
+  }
+
+  @override
+  void dispose() {
+    _waiting.remove(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => data == null
+      ? widget.fallback
+      : ClipRRect(
+          borderRadius: BorderRadius.circular(radius * .6),
+          child: Image.memory(data!, width: widget.size, height: widget.size, fit: BoxFit.cover, gaplessPlayback: true));
+}
 
 Future<List<String>> recentlyAdded(int days) async {
   final l = await native.invokeListMethod<String>('recent', {'path': root, 'days': days});
