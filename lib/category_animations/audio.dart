@@ -71,11 +71,41 @@ class _FrostedSquarePainter extends CustomPainter {
   _FrostedSquarePainter({required this.angleDeg, required this.offsetX, required this.offsetY});
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.save(); canvas.translate(offsetX, offsetY);
-    canvas.saveLayer(const Rect.fromLTWH(0, 0, 646, 654), Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 17.0, sigmaY: 17.0, tileMode: TileMode.clamp));
-    canvas.translate(390, 306); canvas.rotate(angleDeg * math.pi / 180.0); canvas.translate(-390, -306);
-    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(218.5, 134.5, 343, 343), const Radius.circular(52)), Paint()..color = const Color(0xFFFF7300)..isAntiAlias = true);
-    canvas.restore(); canvas.restore();
+    // Create the blur layer in the lens' local coordinates first. Applying
+    // the offset before saveLayer shifted its bounds with the drawing
+    // transform and could clip the moving orange square at some angles.
+    canvas.save();
+    canvas.saveLayer(
+      Offset.zero & size,
+      Paint()
+        ..imageFilter = ui.ImageFilter.blur(
+          sigmaX: 17.0,
+          sigmaY: 17.0,
+          tileMode: TileMode.clamp,
+        ),
+    );
+
+    // Map the square's fixed home coordinates into the lens and rotate
+    // around the same centre used by _SquarePainter. These transforms are
+    // recalculated from angleDeg on every frame; they never accumulate.
+    canvas.translate(offsetX, offsetY);
+    canvas.translate(390, 306);
+    canvas.rotate(angleDeg * math.pi / 180.0);
+    canvas.translate(-390, -306);
+
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(218.5, 134.5, 343, 343),
+        const Radius.circular(52),
+      ),
+      Paint()
+        ..color = const Color(0xFFFF7300)
+        ..isAntiAlias = true,
+    );
+
+    // Restore the filtered layer and the painter's transform state.
+    canvas.restore();
+    canvas.restore();
   }
   @override
   bool shouldRepaint(covariant _FrostedSquarePainter oldDelegate) => oldDelegate.angleDeg != angleDeg || oldDelegate.offsetX != offsetX || oldDelegate.offsetY != offsetY;
