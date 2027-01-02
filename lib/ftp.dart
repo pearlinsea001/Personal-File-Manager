@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'picker.dart';
 import 'extras.dart';
 import 'main.dart';
 
@@ -12,6 +15,11 @@ class FtpServer {
   static final clients = <Socket>{};
   static String base = root, password = '';
   static String? onlyFile;
+  static String shared = root, ip = '';
+  static final running = ValueNotifier(false);
+  static const service = MethodChannel('files/share');
+
+  static String get address => 'ftp://$ip:2121';
 
   static Future<void> start(String path) async {
     await stop();
@@ -21,6 +29,28 @@ class FtpServer {
     password = '${100000 + Random.secure().nextInt(900000)}';
     server = await ServerSocket.bind(InternetAddress.anyIPv4, 2121);
     server!.listen((c) => _Session(c).serve());
+    shared = path;
+    final nets = await NetworkInterface.list(type: InternetAddressType.IPv4);
+    final wifi = [
+      for (final n in nets)
+        if (n.name.startsWith('wlan') || n.name.startsWith('ap') || n.name.startsWith('swlan'))
+          for (final a in n.addresses) a.address
+    ];
+    if (wifi.isEmpty) {
+      await stop();
+      throw 'Connect to Wi-Fi or turn on your hotspot first';
+    }
+    ip = wifi.first;
+    service.setMethodCallHandler((call) async {
+      if (call.method == 'stopped') await stop();
+    });
+    try {
+      await service.invokeMethod('start', {'text': address});
+    } catch (_) {
+      await stop();
+      rethrow;
+    }
+    running.value = true;
   }
 
   static Future<void> stop() async {
@@ -30,6 +60,10 @@ class FtpServer {
       c.destroy();
     }
     clients.clear();
+    running.value = false;
+    try {
+      await service.invokeMethod('stop');
+    } catch (_) {}
   }
 }
 
@@ -192,47 +226,66 @@ class FtpScreen extends StatefulWidget {
 }
 
 class _FtpState extends State<FtpScreen> {
-  String text = 'Starting...';
+  late String path = FtpServer.running.value && widget.path == root ? FtpServer.shared : widget.path;
+  String? error;
+  bool busy = false;
 
   @override
   void initState() {
     super.initState();
-    begin();
+    // Chosen from the selection menu: start straight away.
+    if (widget.path != root) toggle(true);
   }
 
-  Future<void> begin() async {
+  Future<void> toggle(bool on) async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
     try {
-      await FtpServer.start(widget.path);
-      final nets = await NetworkInterface.list(type: InternetAddressType.IPv4);
-      final all = [for (final n in nets) for (final a in n.addresses) (n.name, a.address)];
-      final wifi = all.where((a) => a.$1.startsWith('wlan') || a.$1.startsWith('ap')).toList();
-      text = wifi.isEmpty
-          ? 'Connect to Wi-Fi or turn on your hotspot, then open this page again.'
-          : 'ftp://${wifi.first.$2}:2121\n\nUser: folderly\nPassword: ${FtpServer.password}';
+      on ? await FtpServer.start(path) : await FtpServer.stop();
     } catch (e) {
-      text = 'Could not start: $e';
+      error = '$e';
     }
-    if (mounted) setState(() {});
+    if (mounted) setState(() => busy = false);
   }
 
-  @override
-  void dispose() {
-    FtpServer.stop();
-    super.dispose();
+  Future<void> choose(String? folder) async {
+    if (folder == null || !mounted) return;
+    path = folder;
+    FtpServer.running.value ? await toggle(true) : setState(() {});
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Wi-Fi transfer')),
-        body: ListView(padding: const EdgeInsets.all(24), children: [
-          const Icon(Icons.wifi_tethering, size: 80),
-          const SizedBox(height: 16),
-          Text('Sharing: ${widget.path == root ? 'All internal storage' : nameOf(widget.path)}', textAlign: TextAlign.center),
-          const SizedBox(height: 24),
-          SelectableText(text, textAlign: TextAlign.center, style: const TextStyle(fontSize: 20)),
-          const SizedBox(height: 24),
-          const Text('On the other device, open this address in a file manager or FTP app. Keep this page open with the screen on. '
-              'FTP is not encrypted, so use only Wi-Fi you trust.', textAlign: TextAlign.center),
-        ]),
+        body: ValueListenableBuilder<bool>(
+          valueListenable: FtpServer.running,
+          builder: (_, on, __) {
+            final login = 'ftp://folderly:${FtpServer.password}@${FtpServer.ip}:2121';
+            return ListView(padding: const EdgeInsets.all(20), children: [
+              SwitchListTile(title: Text(on ? 'Sharing is on' : 'Sharing is off'), value: on, onChanged: busy ? null : toggle),
+              ListTile(
+                leading: const Icon(Icons.folder_shared),
+                title: Text(path == root ? 'All internal storage' : nameOf(path)),
+                subtitle: const Text('What is being shared'),
+              ),
+              Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+                OutlinedButton.icon(icon: const Icon(Icons.folder_open), label: const Text('Share a folder'), onPressed: busy ? null : () async => choose(await pickPath(context, title: 'Folder to share'))),
+                OutlinedButton.icon(icon: const Icon(Icons.storage), label: const Text('Share everything'), onPressed: busy ? null : () => choose(root)),
+              ]),
+              if (error != null) Padding(padding: const EdgeInsets.all(12), child: Text(error!, textAlign: TextAlign.center)),
+              if (on) ...[
+                const SizedBox(height: 16),
+                Center(child: Container(color: Colors.white, padding: const EdgeInsets.all(8), child: QrImageView(data: login, size: 220))),
+                const SizedBox(height: 12),
+                SelectableText('${FtpServer.address}\n\nUser: folderly\nPassword: ${FtpServer.password}',
+                    textAlign: TextAlign.center, style: const TextStyle(fontSize: 18)),
+                TextButton.icon(icon: const Icon(Icons.copy), label: const Text('Copy address'), onPressed: () => Clipboard.setData(ClipboardData(text: FtpServer.address))),
+                const Text('Sharing continues in the background until you turn it off. FTP is not encrypted, so use only Wi-Fi you trust.', textAlign: TextAlign.center),
+              ],
+            ]);
+          },
+        ),
       );
 }

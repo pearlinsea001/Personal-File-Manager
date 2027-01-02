@@ -163,6 +163,7 @@ class _ZipState extends State<ZipScreen> {
                 if (list.isEmpty) const ListTile(title: Text('Nothing here')),
                 for (final p in list)
                   ListTile(
+                    contentPadding: const EdgeInsets.only(left: 16),
                     leading: Icon(FileSystemEntity.isDirectorySync(p) ? Icons.folder_rounded : Icons.insert_drive_file),
                     title: Text(nameOf(p)),
                     selected: selected.contains(p),

@@ -109,8 +109,10 @@ class _Wave extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final y = size.height * (1 - level);
     final path = Path()..moveTo(0, size.height);
-    for (var x = 0.0; x <= size.width; x += 6) {
-      path.lineTo(x, y + sin(x / size.width * 2 * pi + phase * 2 * pi) * 8);
+    // Equal steps that finish exactly on the right edge.
+    for (var i = 0; i <= 80; i++) {
+      final x = size.width * i / 80;
+      path.lineTo(x, y + sin(i / 80 * 2 * pi + phase * 2 * pi) * 8);
     }
     path..lineTo(size.width, size.height)..close();
     canvas.drawPath(path, Paint()..color = color);

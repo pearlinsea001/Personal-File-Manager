@@ -16,6 +16,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        ShareService.register(applicationContext, engine.dartExecutor.binaryMessenger)
         MethodChannel(engine.dartExecutor.binaryMessenger, "files/native").setMethodCallHandler { call, result ->
             if (call.method == "volume") {
                 val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager

@@ -40,6 +40,9 @@ workflows:
         script: |
           flutter pub get
           dart run flutter_launcher_icons
+          cp native/ShareService.kt android/app/src/main/kotlin/com/personal/personal_file_manager/ShareService.kt
+          perl -pi -e 's|<application|<uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>\n<uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>\n<application|' android/app/src/main/AndroidManifest.xml
+          perl -pi -e 's|</application>|<service android:name=".ShareService" android:exported="false" android:foregroundServiceType="connectedDevice"/>\n</application>|' android/app/src/main/AndroidManifest.xml
           perl -pi -e 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n<application|' android/app/src/main/AndroidManifest.xml
           # Keep the music notification icons in release builds.
           mkdir -p android/app/src/main/res/raw
