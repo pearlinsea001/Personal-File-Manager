@@ -14,3 +14,11 @@ String typeOf(String p) {
   }
   return 'Other';
 }
+
+const textTypes = [
+  'txt', 'md', 'log', 'csv', 'tsv', 'json', 'xml', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'properties', 'env',
+  'dart', 'kt', 'kts', 'java', 'c', 'h', 'cpp', 'hpp', 'cs', 'py', 'js', 'mjs', 'ts', 'jsx', 'tsx', 'html', 'htm', 'css',
+  'scss', 'php', 'rb', 'go', 'rs', 'swift', 'sh', 'bat', 'ps1', 'sql', 'gradle', 'srt', 'vtt', 'sub', 'lrc', 'm3u', 'vcf', 'ics', 'tex', 'svg', 'gitignore',
+];
+
+bool isText(String p) => textTypes.contains(p.split('.').last.toLowerCase());

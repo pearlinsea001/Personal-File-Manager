@@ -1,98 +1,182 @@
-// audio
+// Audio category animation recreated from the supplied reference video.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
-
-
 
 class AudioIconAnimation extends StatefulWidget {
   final double size;
+
   const AudioIconAnimation({super.key, this.size = 360.0});
+
   @override
   State<AudioIconAnimation> createState() => _AudioIconAnimationState();
 }
 
-class _AudioIconAnimationState extends State<AudioIconAnimation> with SingleTickerProviderStateMixin {
-  late final Ticker _ticker;
-  double _elapsedMs = 0.0;
-  static const double _cycleMs = 1510.0;
-  static const List<double> _turn = [0, 27, 70, 78, 83, 89, 93, 101, 135, 168, 173, 179, 180, 180, 180, 180, 180, 180, 180, 180, 180, 180, 180, 180];
-  static const List<List<double>> _hop = [
-    [11, 4, 9], [13, 5, 10], [-22, -89, -17], [-34, -108, -27], [-37, -111, -29],
-    [-39, -105, -31], [-32, -9, -25], [-32, -9, -25], [-11, -2, -9], [-8, -1, -7], [-3, -1, -3], [-1, 0, -2],
-  ];
-  static final List<List<double>> _note = [...List.generate(11, (_) => const [0.0, 0.0, 0.0]), ..._hop, const [0.0, 0.0, 0.0]];
+class _AudioIconAnimationState extends State<AudioIconAnimation>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  // A complete gentle wobble-and-note-hop cycle.
+  static const Duration _cycleDuration = Duration(milliseconds: 2500);
+
   @override
-  void initState() { super.initState(); _ticker = createTicker((elapsed) { setState(() => _elapsedMs = elapsed.inMicroseconds / 1000.0); })..start(); }
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: _cycleDuration,
+    )..repeat();
+  }
+
   @override
-  void dispose() { _ticker.dispose(); super.dispose(); }
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  double _piecewise(double t, List<double> stops, List<double> values) {
+    for (var i = 0; i < stops.length - 1; i++) {
+      if (t <= stops[i + 1]) {
+        final local = ((t - stops[i]) / (stops[i + 1] - stops[i]))
+            .clamp(0.0, 1.0);
+        final eased = Curves.easeInOutCubic.transform(local);
+        return ui.lerpDouble(values[i], values[i + 1], eased)!;
+      }
+    }
+    return values.last;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final p = ((_elapsedMs % _cycleMs) / _cycleMs) * 23.0;
-    final i = p.floor().clamp(0, 22), f = p - p.floor();
-    double mix(double a, double b) => a + (b - a) * f;
-    final spinDeg = mix(_turn[i], _turn[i + 1]);
-    final noteA = _note[i], noteB = _note[i + 1];
-    final noteX = mix(noteA[0], noteB[0]), noteY = mix(noteA[1], noteB[1]), noteTiltDeg = mix(noteA[2], noteB[2]);
-    return SizedBox(width: widget.size, height: widget.size, child: FittedBox(fit: BoxFit.contain,
-      child: SizedBox(width: 646, height: 654, child: Stack(children: [
-        Positioned.fill(child: CustomPaint(painter: _SquarePainter(angleDeg: spinDeg, color: const Color(0xFFFF7300)))),
-        Positioned(left: 311 - 174, top: 388 - 174, child: Container(width: 348, height: 348,
-          decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.14), blurRadius: 18, spreadRadius: 1, offset: const Offset(2, 4))]),
-          child: ClipOval(child: BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 17, sigmaY: 17), child: Stack(fit: StackFit.expand, children: [
-            Container(color: const Color(0xFFFDFDFD).withValues(alpha: 0.65)),
-            CustomPaint(painter: _FrostedSquarePainter(angleDeg: spinDeg, offsetX: -(311.0 - 174.0), offsetY: -(388.0 - 174.0))),
-            Container(color: Colors.white.withValues(alpha: 0.04)),
-          ]))),
-        )),
-        Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _LensRingPainter()))),
-        Positioned.fill(child: CustomPaint(painter: _MusicNotePainter(dx: noteX, dy: noteY, tiltDeg: noteTiltDeg))),
-      ]))),
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: FittedBox(
+        fit: BoxFit.contain,
+        child: SizedBox(
+          width: 646,
+          height: 654,
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) {
+              final t = _controller.value;
+
+              // The orange tile makes a short, soft rocking motion and then
+              // rests upright. Values are absolute angles, never accumulated.
+              final squareAngle = _piecewise(
+                t,
+                const [0.0, 0.12, 0.25, 0.39, 0.52, 1.0],
+                const [0.0, 17.0, -15.0, 7.0, 0.0, 0.0],
+              );
+
+              // The white note rises through the glass, pauses briefly, and
+              // settles back down. This reproduces the repeated hop in the
+              // reference rather than rotating the note continuously.
+              final noteY = _piecewise(
+                t,
+                const [0.0, 0.18, 0.34, 0.49, 0.64, 0.78, 1.0],
+                const [0.0, -66.0, -82.0, -18.0, 0.0, 0.0, 0.0],
+              );
+              final noteTilt = _piecewise(
+                t,
+                const [0.0, 0.18, 0.34, 0.49, 0.64, 1.0],
+                const [0.0, -18.0, -24.0, -8.0, 0.0, 0.0],
+              );
+
+              return Stack(
+                children: [
+                  Positioned.fill(
+                    child: CustomPaint(
+                      painter: _SquarePainter(angleDeg: squareAngle),
+                    ),
+                  ),
+
+                  // Circular frosted-glass window. Its position and size stay
+                  // fixed while the orange tile moves behind it.
+                  Positioned(
+                    left: 137,
+                    top: 214,
+                    child: Container(
+                      width: 348,
+                      height: 348,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.14),
+                            blurRadius: 18,
+                            spreadRadius: 1,
+                            offset: const Offset(2, 4),
+                          ),
+                        ],
+                      ),
+                      child: ClipOval(
+                        child: BackdropFilter(
+                          filter: ui.ImageFilter.blur(
+                            sigmaX: 17,
+                            sigmaY: 17,
+                          ),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Container(
+                                color: const Color(0xFFFDFDFD)
+                                    .withValues(alpha: 0.65),
+                              ),
+                              CustomPaint(
+                                painter: _FrostedSquarePainter(
+                                  angleDeg: squareAngle,
+                                  offsetX: -137,
+                                  offsetY: -214,
+                                ),
+                              ),
+                              Container(
+                                color: Colors.white.withValues(alpha: 0.04),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: CustomPaint(painter: _LensRingPainter()),
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        painter: _MusicNotePainter(
+                          dy: noteY,
+                          tiltDeg: noteTilt,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
     );
   }
 }
 
 class _SquarePainter extends CustomPainter {
-  final double angleDeg; final Color color;
-  _SquarePainter({required this.angleDeg, required this.color});
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save(); canvas.translate(390, 306); canvas.rotate(angleDeg * math.pi / 180.0); canvas.translate(-390, -306);
-    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(218.5, 134.5, 343, 343), const Radius.circular(52)), Paint()..color = color..isAntiAlias = true);
-    canvas.restore();
-  }
-  @override
-  bool shouldRepaint(covariant _SquarePainter oldDelegate) => oldDelegate.angleDeg != angleDeg || oldDelegate.color != color;
-}
+  final double angleDeg;
 
-class _FrostedSquarePainter extends CustomPainter {
-  final double angleDeg, offsetX, offsetY;
-  _FrostedSquarePainter({required this.angleDeg, required this.offsetX, required this.offsetY});
+  const _SquarePainter({required this.angleDeg});
+
   @override
   void paint(Canvas canvas, Size size) {
-    // Create the blur layer in the lens' local coordinates first. Applying
-    // the offset before saveLayer shifted its bounds with the drawing
-    // transform and could clip the moving orange square at some angles.
     canvas.save();
-    canvas.saveLayer(
-      Offset.zero & size,
-      Paint()
-        ..imageFilter = ui.ImageFilter.blur(
-          sigmaX: 17.0,
-          sigmaY: 17.0,
-          tileMode: TileMode.clamp,
-        ),
-    );
-
-    // Map the square's fixed home coordinates into the lens and rotate
-    // around the same centre used by _SquarePainter. These transforms are
-    // recalculated from angleDeg on every frame; they never accumulate.
-    canvas.translate(offsetX, offsetY);
     canvas.translate(390, 306);
     canvas.rotate(angleDeg * math.pi / 180.0);
     canvas.translate(-390, -306);
-
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         const Rect.fromLTWH(218.5, 134.5, 343, 343),
@@ -102,37 +186,136 @@ class _FrostedSquarePainter extends CustomPainter {
         ..color = const Color(0xFFFF7300)
         ..isAntiAlias = true,
     );
+    canvas.restore();
+  }
 
-    // Restore the filtered layer and the painter's transform state.
+  @override
+  bool shouldRepaint(covariant _SquarePainter oldDelegate) =>
+      oldDelegate.angleDeg != angleDeg;
+}
+
+class _FrostedSquarePainter extends CustomPainter {
+  final double angleDeg;
+  final double offsetX;
+  final double offsetY;
+
+  const _FrostedSquarePainter({
+    required this.angleDeg,
+    required this.offsetX,
+    required this.offsetY,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Keep the blur layer in lens-local coordinates so its bounds do not
+    // move or clip as the orange tile rocks behind the glass.
+    canvas.saveLayer(
+      Offset.zero & size,
+      Paint()
+        ..imageFilter = ui.ImageFilter.blur(
+          sigmaX: 17,
+          sigmaY: 17,
+          tileMode: TileMode.clamp,
+        ),
+    );
+
+    canvas.save();
+    canvas.translate(offsetX, offsetY);
+    canvas.translate(390, 306);
+    canvas.rotate(angleDeg * math.pi / 180.0);
+    canvas.translate(-390, -306);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(218.5, 134.5, 343, 343),
+        const Radius.circular(52),
+      ),
+      Paint()
+        ..color = const Color(0xFFFF7300)
+        ..isAntiAlias = true,
+    );
     canvas.restore();
     canvas.restore();
   }
+
   @override
-  bool shouldRepaint(covariant _FrostedSquarePainter oldDelegate) => oldDelegate.angleDeg != angleDeg || oldDelegate.offsetX != offsetX || oldDelegate.offsetY != offsetY;
+  bool shouldRepaint(covariant _FrostedSquarePainter oldDelegate) =>
+      oldDelegate.angleDeg != angleDeg ||
+      oldDelegate.offsetX != offsetX ||
+      oldDelegate.offsetY != offsetY;
 }
 
 class _LensRingPainter extends CustomPainter {
   @override
-  void paint(Canvas canvas, Size size) => canvas.drawCircle(const Offset(311, 388), 173, Paint()..color = const Color(0xFFC9CEDE).withValues(alpha: 0.55)..style = PaintingStyle.stroke..strokeWidth = 3.0..isAntiAlias = true);
+  void paint(Canvas canvas, Size size) {
+    canvas.drawCircle(
+      const Offset(311, 388),
+      173,
+      Paint()
+        ..color = const Color(0xFFC9CEDE).withValues(alpha: 0.55)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..isAntiAlias = true,
+    );
+  }
+
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _LensRingPainter oldDelegate) => false;
 }
 
 class _MusicNotePainter extends CustomPainter {
-  final double dx, dy, tiltDeg;
-  _MusicNotePainter({required this.dx, required this.dy, required this.tiltDeg});
+  final double dy;
+  final double tiltDeg;
+
+  const _MusicNotePainter({required this.dy, required this.tiltDeg});
+
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.save(); canvas.translate(dx, dy); canvas.translate(370, 372); canvas.rotate(tiltDeg * math.pi / 180.0); canvas.translate(-370, -372);
-    final notePath = Path()..addOval(Rect.fromCenter(center: const Offset(350, 408), width: 74, height: 70))
-      ..moveTo(371, 301)..quadraticBezierTo(371, 290, 383, 293)..lineTo(428, 303)..quadraticBezierTo(437, 305, 437, 314)
-      ..lineTo(437, 342)..quadraticBezierTo(437, 352, 427, 350)..lineTo(387, 341)..lineTo(387, 408)..lineTo(371, 408)..close();
-    canvas.save(); canvas.translate(2, 4);
-    canvas.drawPath(notePath, Paint()..color = Colors.black.withValues(alpha: 0.14)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0)..isAntiAlias = true);
+    canvas.save();
+    canvas.translate(0, dy);
+    canvas.translate(370, 372);
+    canvas.rotate(tiltDeg * math.pi / 180.0);
+    canvas.translate(-370, -372);
+
+    final notePath = Path()
+      ..addOval(
+        Rect.fromCenter(
+          center: const Offset(350, 408),
+          width: 74,
+          height: 70,
+        ),
+      )
+      ..moveTo(371, 301)
+      ..quadraticBezierTo(371, 290, 383, 293)
+      ..lineTo(428, 303)
+      ..quadraticBezierTo(437, 305, 437, 314)
+      ..lineTo(437, 342)
+      ..quadraticBezierTo(437, 352, 427, 350)
+      ..lineTo(387, 341)
+      ..lineTo(387, 408)
+      ..lineTo(371, 408)
+      ..close();
+
+    canvas.save();
+    canvas.translate(2, 4);
+    canvas.drawPath(
+      notePath,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.14)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3)
+        ..isAntiAlias = true,
+    );
     canvas.restore();
-    canvas.drawPath(notePath, Paint()..color = Colors.white..isAntiAlias = true);
+
+    canvas.drawPath(
+      notePath,
+      Paint()
+        ..color = Colors.white
+        ..isAntiAlias = true,
+    );
     canvas.restore();
   }
+
   @override
-  bool shouldRepaint(covariant _MusicNotePainter oldDelegate) => oldDelegate.dx != dx || oldDelegate.dy != dy || oldDelegate.tiltDeg != tiltDeg;
+  bool shouldRepaint(covariant _MusicNotePainter oldDelegate) =>
+      oldDelegate.dy != dy || oldDelegate.tiltDeg != tiltDeg;
 }

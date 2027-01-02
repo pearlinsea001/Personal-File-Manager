@@ -13,6 +13,10 @@ import 'extras.dart';
 import 'viewer.dart';
 import 'index.dart';
 import 'look.dart';
+import 'ftp.dart';
+import 'picker.dart';
+import 'zip.dart';
+import 'storage_card.dart';
 import 'bars.dart';
 import 'music.dart';
 import 'package:just_audio_background/just_audio_background.dart';
@@ -211,6 +215,17 @@ class _HomeState extends State<Home> {
       if (q == null || q.isEmpty) return;
       query = q;
       await run('Searching', () async {});
+    } else if (a == 'New text file') {
+      var n = await input('New text file');
+      if (!valid(n)) return;
+      if (!n!.contains('.')) n = '$n.txt';
+      final made = unique('$dir/$n');
+      await File(made).create();
+      await FileIndex.changed([], [made]);
+      await load();
+      if (!mounted) return;
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => TextScreen(made)));
+      await load();
     } else if (a == 'New folder') {
       final n = await input('New folder');
       if (!valid(n)) return;
@@ -385,23 +400,68 @@ class _HomeState extends State<Home> {
 
   bool valid(String? n) => n != null && n.isNotEmpty && !n.contains('/') && n != '.' && n != '..';
 
+  Future<String?> conflict(String name, bool canReplace) => showDialog<String>(
+        context: context,
+        builder: (x) => AlertDialog(
+          title: Text('"$name" already exists'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(x), child: const Text('Skip')),
+            TextButton(onPressed: () => Navigator.pop(x, 'Rename'), child: const Text('Rename')),
+            if (canReplace) FilledButton(onPressed: () => Navigator.pop(x, 'Replace'), child: const Text('Replace')),
+          ],
+        ),
+      );
+
   Future<void> paste() => run(cut ? 'Moving' : 'Copying', () async {
         final made = <String>[], gone = <String>[];
         for (final from in clip) {
           if ('$dir/'.startsWith('$from/')) throw 'A folder cannot go inside itself';
           if (cut && from == '$dir/${nameOf(from)}') continue;
-          final to = unique('$dir/${nameOf(from)}');
+          var to = '$dir/${nameOf(from)}';
+          String? old;
+          if (exists(to)) {
+            final choice = await conflict(nameOf(from), from != to && !from.startsWith('$to/'));
+            if (choice == null) continue;
+            if (choice == 'Replace') {
+              // Keep the old one aside until the new one is in place.
+              old = '$to.replaced';
+              FileSystemEntity.isDirectorySync(to) ? await Directory(to).rename(old) : await File(to).rename(old);
+            } else {
+              if (!mounted) break;
+              final name = await askName(context, 'New name', nameOf(unique(to)));
+              if (name == null) continue;
+              to = unique('$dir/$name');
+            }
+          }
+          final kept = old;
+          Future<void> dropOld() async {
+            final old = kept;
+            if (old == null) return;
+            FileSystemEntity.isDirectorySync(old) ? await Directory(old).delete(recursive: true) : await File(old).delete();
+          }
           made.add(to);
           if (cut) gone.add(from);
           if (cut) {
             try {
               await FileSystemEntity.isDirectory(from) ? await Directory(from).rename(to) : await File(from).rename(to);
+              await dropOld();
               continue;
             } on FileSystemException {
               // Different storage: copy, then delete the original.
             }
           }
-          await copyTo(from, to, () => stop);
+          try {
+            await copyTo(from, to, () => stop);
+          } catch (_) {
+            if (old != null) {
+              if (exists(to)) {
+                FileSystemEntity.isDirectorySync(to) ? await Directory(to).delete(recursive: true) : await File(to).delete();
+              }
+              FileSystemEntity.isDirectorySync(old) ? await Directory(old).rename(to) : await File(old).rename(to);
+            }
+            rethrow;
+          }
+          await dropOld();
           if (cut) {
             FileSystemEntity.isDirectorySync(from) ? await Directory(from).delete(recursive: true) : await File(from).delete();
           }
@@ -422,6 +482,10 @@ class _HomeState extends State<Home> {
         cat = album = null;
         query = null;
       });
+      await load();
+    } else if (a == 'Share over Wi-Fi') {
+      setState(() => selected.clear());
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => FtpScreen(paths.first)));
       await load();
     } else if (a == 'Details') {
       await showDetails(context, paths.first);
@@ -554,7 +618,15 @@ class _HomeState extends State<Home> {
     if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].contains(ext)) {
       view = InteractiveViewer(child: Center(child: Image.file(File(p))));
     }
-    if (ext == 'pdf' || (['txt', 'md', 'json', 'log', 'csv', 'xml'].contains(ext) && File(p).lengthSync() < 1048576)) {
+    if (ext == 'zip') {
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => ZipScreen(p)));
+      await load();
+      return;
+    }
+    if (ext == 'apk' && !await Permission.requestInstallPackages.request().isGranted) {
+      return say('Allow Folderly to install apps, then try again');
+    }
+    if (ext == 'pdf' || (isText(p) && File(p).lengthSync() < 2097152)) {
       await Navigator.push(context, MaterialPageRoute(builder: (_) => ext == 'pdf' ? PdfScreen(p) : TextScreen(p)));
       return;
     }
@@ -695,6 +767,10 @@ class _HomeState extends State<Home> {
                 Navigator.push(context, MaterialPageRoute(builder: (_) => const AudioScreen([], 0)));
               }),
             const Divider(),
+            ListTile(leading: const Icon(Icons.wifi), title: const Text('Wi-Fi transfer (all storage)'), onTap: () {
+              Navigator.pop(context);
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const FtpScreen(root)));
+            }),
             UserShortcuts((p) {
               Navigator.pop(context);
               open(p);
@@ -813,14 +889,14 @@ class _HomeState extends State<Home> {
               PopupMenuButton<String>(
                 onSelected: (a) => action(a == 'Unfavorite' ? 'Favorite' : a),
                 itemBuilder: (_) => [
-                  for (final a in ['Share', 'Copy', 'Move', if (selected.length == 1) 'Rename', if (selected.length == 1) 'Details', 'Delete', 'Hide',
+                  for (final a in ['Share', 'Copy', 'Move', if (selected.length == 1) 'Rename', if (selected.length == 1) 'Details', if (selected.length == 1) 'Share over Wi-Fi', 'Delete', 'Hide',
                       selected.every(saved('fav').contains) ? 'Unfavorite' : 'Favorite',
                       if (selected.length > 1 && selected.every((p) => typeOf(p) == 'Videos')) 'Merge videos',
                       if (tab == 0) 'Zip', if (tab == 0 && selected.length == 1) 'Unzip'])
                     entry(a, const {
                       'Share': Icons.share, 'Copy': Icons.copy, 'Move': Icons.drive_file_move, 'Rename': Icons.edit,
                       'Delete': Icons.delete, 'Hide': Icons.visibility_off, 'Favorite': Icons.star, 'Unfavorite': Icons.star_border,
-                      'Merge videos': Icons.merge, 'Details': Icons.info_outline, 'Zip': Icons.folder_zip, 'Unzip': Icons.unarchive,
+                      'Merge videos': Icons.merge, 'Share over Wi-Fi': Icons.wifi, 'Details': Icons.info_outline, 'Zip': Icons.folder_zip, 'Unzip': Icons.unarchive,
                     }[a]!),
                 ],
               )
@@ -831,6 +907,7 @@ class _HomeState extends State<Home> {
                   entry('Sort by', Icons.sort),
                   entry('File type', Icons.filter_list),
                   entry('New folder', Icons.create_new_folder),
+                  entry('New text file', Icons.note_add),
                   entry('Storage use', Icons.pie_chart),
                 ],
               ),
@@ -856,6 +933,14 @@ class _HomeState extends State<Home> {
                       look.value++;
                       setState(() {});
                     }),
+                    head('Storage tile style'),
+                    Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
+                      for (final (n, label) in storageStyles.indexed)
+                        ChoiceChip(label: Text(label), selected: (prefs.getInt('storageStyle') ?? 0) == n, onSelected: (_) async {
+                          await prefs.setInt('storageStyle', n);
+                          setState(() {});
+                        }),
+                    ]),
                     head('Scroll indicator'),
                     Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
                       for (final (n, label) in ['Bars', 'Battery', 'Top line'].indexed)

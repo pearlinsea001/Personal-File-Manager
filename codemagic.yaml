@@ -40,6 +40,7 @@ workflows:
         script: |
           flutter pub get
           dart run flutter_launcher_icons
+          perl -pi -e 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n<application|' android/app/src/main/AndroidManifest.xml
           # Keep the music notification icons in release builds.
           mkdir -p android/app/src/main/res/raw
           echo '<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@drawable/*,@mipmap/*" />' > android/app/src/main/res/raw/keep.xml

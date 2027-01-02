@@ -141,8 +141,23 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    private fun apkIcon(path: String): ByteArray? {
+        val info = packageManager.getPackageArchiveInfo(path, 0)?.applicationInfo ?: return null
+        info.sourceDir = path
+        info.publicSourceDir = path
+        val icon = info.loadIcon(packageManager)
+        val bitmap = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
+        icon.setBounds(0, 0, 192, 192)
+        icon.draw(android.graphics.Canvas(bitmap))
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        bitmap.recycle()
+        return out.toByteArray()
+    }
+
     private fun thumb(path: String): ByteArray? {
         val ext = path.substringAfterLast('.').lowercase()
+        if (ext == "apk") return apkIcon(path)
         if (ext in listOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic")) return image(path)
         val m = android.media.MediaMetadataRetriever()
         try {

@@ -7,6 +7,7 @@ import 'category_animations/image.dart';
 import 'category_animations/app.dart';
 import 'category_animations/audio.dart';
 import 'main.dart';
+import 'storage_card.dart';
 import 'live.dart';
 import 'more.dart';
 import 'screens.dart';
@@ -61,7 +62,7 @@ Widget fileIcon(String p, double size) {
     decoration: BoxDecoration(color: col.withAlpha(36), borderRadius: BorderRadius.circular(radius * .6)),
     child: Center(child: Icon(icon, color: col, size: size * .6)),
   );
-  if (!folder && (t == 'Images' || t == 'Videos' || t == 'Audio')) return mediaThumb(p, size, box);
+  if (!folder && (t == 'Images' || t == 'Videos' || t == 'Audio' || t == 'Apps')) return mediaThumb(p, size, box);
   return box;
 }
 
@@ -78,30 +79,7 @@ class Dashboard extends StatelessWidget {
     final c = Theme.of(context).colorScheme;
     const head = TextStyle(fontSize: 18, fontWeight: FontWeight.w700);
     return ListView(padding: const EdgeInsets.all(16), children: [
-      InkWell(
-        onTap: onBrowse,
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(radius),
-            gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [c.primary, c.tertiary]),
-          ),
-          child: FutureBuilder<List<int>?>(
-            future: native.invokeListMethod<int>('space', {'path': root}),
-            builder: (_, s) {
-              final d = s.data;
-              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Internal storage', style: TextStyle(color: c.onPrimary, fontSize: 20, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
-                Text(d == null ? 'Tap to browse' : '${sizeText(d[1])} free of ${sizeText(d[0])}', style: TextStyle(color: c.onPrimary)),
-                const SizedBox(height: 16),
-                LinearProgressIndicator(value: d == null ? 0 : 1 - d[1] / d[0], minHeight: 10,
-                    borderRadius: BorderRadius.circular(8), color: c.onPrimary, backgroundColor: c.onPrimary.withAlpha(60)),
-              ]);
-            },
-          ),
-        ),
-      ),
+      StorageCard(onBrowse),
       const SizedBox(height: 24),
       const Text('Categories', style: head),
       GridView.count(
